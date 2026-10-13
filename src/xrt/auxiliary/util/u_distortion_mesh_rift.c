@@ -305,6 +305,45 @@ colour_fringing_scales(const struct u_rift_eye_profile *profile, float rho, floa
 	scales[2] = r * (1.0f + c[2] + rho * c[3]);
 }
 
+static void
+distort(const struct u_rift_distortion_render_info *info,
+        const struct u_rift_eye_profile *profile,
+        const struct u_rift_distortion_tan_fov *port,
+        uint32_t view,
+        float u,
+        float v,
+        struct xrt_uv_triplet *result)
+{
+	const struct u_rift_distortion_scale_offset uv_map = uv_mapping(ndc_mapping(port));
+
+	struct xrt_vec2 ndc = m_vec2_sub_scalar(m_vec2_mul_scalar(
+	                                            XRT_C11_COMPOUND(struct xrt_vec2){
+	                                                .x = u,
+	                                                .y = v,
+	                                            },
+	                                            2.0f),
+	                                        1.0f);
+
+	if (view == 0) {
+		ndc.x *= -1.0f;
+	}
+
+	const struct xrt_vec2 tan = to_tan_angle(info, ndc);
+	const float rho = tan.x * tan.x + tan.y * tan.y;
+	float scales[3];
+	colour_fringing_scales(profile, rho, scales);
+
+	struct xrt_vec2 *out[3] = {&result->r, &result->g, &result->b};
+	for (int i = 0; i < 3; i++) {
+		(*out[i]) = m_vec2_add(m_vec2_mul(m_vec2_mul_scalar(tan, scales[i]), uv_map.scale), uv_map.offset);
+
+		if (view == 0) {
+			out[i]->x = 1 - out[i]->x;
+		}
+	}
+}
+
+
 /*
  *
  * Exported functions.
@@ -323,31 +362,33 @@ u_compute_distortion_rift(const struct u_rift_panel *panel,
 
 	const struct u_rift_distortion_render_info info = compute_render_info(panel, profile, 0);
 	const struct u_rift_distortion_tan_fov port = fov(panel, profile, &info);
-	const struct u_rift_distortion_scale_offset uv_map = uv_mapping(ndc_mapping(&port));
 
-	struct xrt_vec2 ndc = m_vec2_sub_scalar(m_vec2_mul_scalar(
-	                                            XRT_C11_COMPOUND(struct xrt_vec2){
-	                                                .x = u,
-	                                                .y = v,
-	                                            },
-	                                            2.0f),
-	                                        1.0f);
+	distort(&info, profile, &port, view, u, v, result);
+}
 
-	if (view == 0) {
-		ndc.x *= -1.0f;
-	}
+void
+u_compute_distortion_rift_fov(const struct u_rift_panel *panel,
+                              const struct u_rift_eye_profile *profile,
+                              const struct xrt_fov *fov,
+                              uint32_t view,
+                              float u,
+                              float v,
+                              struct xrt_uv_triplet *result)
+{
+	assert(profile->k_count >= 4);
 
-	const struct xrt_vec2 tan = to_tan_angle(&info, ndc);
-	const float rho = tan.x * tan.x + tan.y * tan.y;
-	float scales[3];
-	colour_fringing_scales(profile, rho, scales);
+	const struct u_rift_distortion_render_info info = compute_render_info(panel, profile, 0);
 
-	struct xrt_vec2 *out[3] = {&result->r, &result->g, &result->b};
-	for (int i = 0; i < 3; i++) {
-		(*out[i]) = m_vec2_add(m_vec2_mul(m_vec2_mul_scalar(tan, scales[i]), uv_map.scale), uv_map.offset);
+	const float tan_left = tanf(-fov->angle_left);
+	const float tan_right = tanf(fov->angle_right);
 
-		if (view == 0) {
-			out[i]->x = 1 - out[i]->x;
-		}
-	}
+	// View 0 is distorted mirrored, so its left and right swap.
+	const struct u_rift_distortion_tan_fov port = {
+	    .angle_left = view == 0 ? tan_right : tan_left,
+	    .angle_right = view == 0 ? tan_left : tan_right,
+	    .angle_up = tanf(fov->angle_up),
+	    .angle_down = tanf(-fov->angle_down),
+	};
+
+	distort(&info, profile, &port, view, u, v, result);
 }

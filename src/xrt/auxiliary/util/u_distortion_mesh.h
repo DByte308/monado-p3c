@@ -264,6 +264,18 @@ u_compute_distortion_rift(const struct u_rift_panel *panel,
                           float v,
                           struct xrt_uv_triplet *result);
 
+/*!
+ * Oculus Rift distortion, rendered to @p fov instead of the field of view derived from the panel and lens.
+ */
+void
+u_compute_distortion_rift_fov(const struct u_rift_panel *panel,
+                              const struct u_rift_eye_profile *profile,
+                              const struct xrt_fov *fov,
+                              uint32_t view,
+                              float u,
+                              float v,
+                              struct xrt_uv_triplet *result);
+
 
 /*
  *
