@@ -350,11 +350,10 @@ struct DeviceLastPose
 {
 public: // Fields
 	xrt_pose Txr_world_device;
-	xrt_pose Tcv_cam_device;
 	timepoint_ns timestamp_ns;
 
 public: // Methods
-	DeviceLastPose(xrt_pose Txr_world_device, xrt_pose Tcv_cam_device, timepoint_ns timestamp_ns);
+	DeviceLastPose(xrt_pose Txr_world_device, timepoint_ns timestamp_ns);
 };
 
 struct DeviceBase

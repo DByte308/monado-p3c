@@ -881,10 +881,14 @@ Camera::processSampleFast(CameraSample &sample)
 		{
 			std::unique_lock<os::Mutex> lock(device->data_lock);
 
-			// If we know where the camera is, we found any pose, and that pose had a valid world-space
-			// pose.
-			if (device->locked_data.last_known_pose.has_value()) {
-				Tcv_cam_device_last_known = device->locked_data.last_known_pose->Tcv_cam_device;
+			if (Tcv_cam_world.has_value() && device->locked_data.last_known_pose.has_value()) {
+				xrt_pose Tcv_world_device;
+				math_pose_convert_from_opencv(&device->locked_data.last_known_pose->Txr_world_device,
+				                              &Tcv_world_device);
+
+				Tcv_cam_device_last_known.emplace();
+				math_pose_transform(&Tcv_cam_world.value(), &Tcv_world_device,
+				                    &Tcv_cam_device_last_known.value());
 			}
 		}
 
@@ -1115,7 +1119,7 @@ Camera::pushPose(CameraSample &camera_sample,
 		}
 
 		device->locked_data.last_known_pose =
-		    DeviceLastPose(Txr_world_device.value(), Tcv_cam_device, camera_sample.timestamp_ns);
+		    DeviceLastPose(Txr_world_device.value(), camera_sample.timestamp_ns);
 	}
 
 	CT_DEBUG(tracker, "Found pose for device %d", device->id);
@@ -1163,8 +1167,8 @@ CameraMosaic::getTrackingOriginPose(timepoint_ns when_ns)
  *
  */
 
-DeviceLastPose::DeviceLastPose(xrt_pose Txr_world_device, xrt_pose Tcv_cam_device, timepoint_ns timestamp_ns)
-    : Txr_world_device(Txr_world_device), Tcv_cam_device(Tcv_cam_device), timestamp_ns(timestamp_ns)
+DeviceLastPose::DeviceLastPose(xrt_pose Txr_world_device, timepoint_ns timestamp_ns)
+    : Txr_world_device(Txr_world_device), timestamp_ns(timestamp_ns)
 {}
 
 /*
