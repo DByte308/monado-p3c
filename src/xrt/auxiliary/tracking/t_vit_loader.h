@@ -53,6 +53,8 @@ struct t_vit_bundle
 	PFN_vit_pose_get_data pose_get_data;
 	PFN_vit_pose_get_timing pose_get_timing;
 	PFN_vit_pose_get_features pose_get_features;
+	//! Only VIT >= 2.1, NULL otherwise
+	PFN_vit_pose_get_covariance pose_get_covariance;
 };
 
 /*!

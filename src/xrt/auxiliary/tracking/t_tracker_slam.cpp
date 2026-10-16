@@ -58,6 +58,9 @@
 #define IMU_COUNT 1
 #define IMU_SINK_IDX 0
 
+//! Number of SLAM pose covariances to keep, enough to cover consumers looking at somewhat old camera exposures.
+#define COV_HISTORY_SIZE 64
+
 #define SLAM_TRACE(...) U_LOG_IFL_T(t.log_level, __VA_ARGS__)
 #define SLAM_DEBUG(...) U_LOG_IFL_D(t.log_level, __VA_ARGS__)
 #define SLAM_INFO(...) U_LOG_IFL_I(t.log_level, __VA_ARGS__)
@@ -270,7 +273,7 @@ struct TrackerSlam
 	struct xrt_tracked_slam base = {};
 	struct xrt_frame_node node = {};       //!< Will be called on destruction
 	struct t_vit_bundle vit;               //!< VIT system function pointers
-	struct vit_tracker_extension_set exts; //!< VIT tracker supported extensions
+	struct vit_tracker_extension_set exts = {}; //!< VIT tracker supported extensions
 	struct vit_tracker *tracker;           //!< Pointer to the tracker created by the loaded VIT system;
 
 	struct xrt_slam_sinks sinks = {};                       //!< Pointers to the sinks below
@@ -306,6 +309,14 @@ struct TrackerSlam
 	t_slam_prediction_type pred_type;
 	u_var_combo pred_combo;         //!< UI combo box to select @ref pred_type
 	RelationHistory slam_rels{};    //!< A history of relations produced purely from external SLAM tracker data
+
+	//! Covariances of the SLAM poses, see @ref xrt_tracked_slam::get_pose_covariance
+	struct
+	{
+		bool enabled = false; //!< Whether the pose covariance extension is enabled
+		Mutex mutex{};        //!< Protects @ref history, which is read from other threads
+		deque<pair<timepoint_ns, xrt_pose_covariance>> history{}; //!< Oldest first
+	} cov;
 	int dbg_pred_every = 1;         //!< Skip X SLAM poses so that you get tracked mostly by the prediction algo
 	int dbg_pred_counter = 0;       //!< SLAM pose counter for prediction debugging
 	struct os_mutex lock_ff;        //!< Lock for gyro_ff and accel_ff.
@@ -748,6 +759,36 @@ gt_ui_push(TrackerSlam &t, timepoint_ns ts, xrt_pose tracked_pose)
  *
  */
 
+//! Store the covariance of each pose dequeued from the SLAM system
+static void
+cov_push(TrackerSlam &t, const vit_pose_t *pose, timepoint_ns ts)
+{
+	vit_pose_covariance_t vit_cov;
+	vit_result_t vres = t.vit.pose_get_covariance(pose, &vit_cov);
+
+	unique_lock lock(t.cov.mutex);
+
+	if (vres == VIT_ERROR_NOT_AVAILABLE) {
+		// Clear covariances when basalt re-initializes
+		t.cov.history.clear();
+		return;
+	}
+
+	if (vres != VIT_SUCCESS) {
+		SLAM_ERROR("Failed to get pose covariance from VIT tracker (%d)", vres);
+		return;
+	}
+
+	xrt_pose_covariance cov;
+	static_assert(sizeof(cov.m) == sizeof(vit_cov.matrix), "Covariance layouts must match");
+	memcpy(cov.m, vit_cov.matrix, sizeof(cov.m));
+
+	t.cov.history.emplace_back(ts, cov);
+	while (t.cov.history.size() > COV_HISTORY_SIZE) {
+		t.cov.history.pop_front();
+	}
+}
+
 //! Dequeue all tracked poses from the SLAM system and update prediction data with them.
 static bool
 flush_poses(TrackerSlam &t)
@@ -802,6 +843,10 @@ flush_poses(TrackerSlam &t)
 			t.slam_rels.push(rel, nts);
 		}
 		t.dbg_pred_counter = (t.dbg_pred_counter + 1) % t.dbg_pred_every;
+
+		if (t.cov.enabled) {
+			cov_push(t, pose, nts);
+		}
 
 		gt_ui_push(t, nts, rel.pose);
 		t.slam_traj_writer->push({nts, rel.pose});
@@ -1191,6 +1236,27 @@ t_slam_get_tracked_pose(struct xrt_tracked_slam *xts, timepoint_ns when_ns, stru
 	}
 }
 
+extern "C" bool
+t_slam_get_pose_covariance(struct xrt_tracked_slam *xts,
+                           timepoint_ns when_ns,
+                           timepoint_ns *out_estimate_ns,
+                           struct xrt_pose_covariance *out_covariance)
+{
+	auto &t = *container_of(xts, TrackerSlam, base);
+
+	unique_lock lock(t.cov.mutex);
+
+	for (auto it = t.cov.history.rbegin(); it != t.cov.history.rend(); ++it) {
+		if (it->first <= when_ns) {
+			*out_estimate_ns = it->first;
+			*out_covariance = it->second;
+			return true;
+		}
+	}
+
+	return false;
+}
+
 //! Receive and register ground truth to use for trajectory error metrics.
 extern "C" void
 t_slam_gt_sink_push(struct xrt_pose_sink *sink, xrt_pose_sample *sample)
@@ -1502,6 +1568,16 @@ t_slam_create(struct xrt_frame_context *xfctx,
 	}
 
 	t.base.get_tracked_pose = t_slam_get_tracked_pose;
+	t.base.get_pose_covariance = t_slam_get_pose_covariance;
+
+	if (t.vit.pose_get_covariance != NULL && t.exts.has_pose_covariance) {
+		vres = t.vit.tracker_enable_extension(t.tracker, VIT_TRACKER_EXTENSION_POSE_COVARIANCE, true);
+		if (vres == VIT_SUCCESS) {
+			t.cov.enabled = true;
+		} else {
+			SLAM_WARN("Failed to enable VIT tracker pose covariance extension (%d)", vres);
+		}
+	}
 
 	if (!config_file) {
 		SLAM_INFO("Using calibration from driver and default pipeline settings");

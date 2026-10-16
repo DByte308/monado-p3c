@@ -90,6 +90,12 @@ t_vit_bundle_load(struct t_vit_bundle *vit, const char *path)
 	GET_PROC(pose_get_data);
 	GET_PROC(pose_get_timing);
 	GET_PROC(pose_get_features);
+
+	// Added in 2.1, older systems are still loadable without it.
+	vit->pose_get_covariance = NULL;
+	if (vit->version.minor >= 1) {
+		GET_PROC(pose_get_covariance);
+	}
 #undef GET_PROC
 
 	return true;

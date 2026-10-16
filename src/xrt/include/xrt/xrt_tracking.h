@@ -317,6 +317,19 @@ struct xrt_tracked_slam
 	void (*get_tracked_pose)(struct xrt_tracked_slam *,
 	                         timepoint_ns when_ns,
 	                         struct xrt_space_relation *out_relation);
+
+	/*!
+	 * Optional. Gets the latest covariance before @p when_ns, in the same frame as the pose.
+	 *
+	 * @param[out] out_estimate_ns The actual timestamp of the pose the covariance belongs to.
+	 * @param[out] out_covariance  The covariance matrix.
+	 *
+	 * @return Whether a covariance was available.
+	 */
+	bool (*get_pose_covariance)(struct xrt_tracked_slam *,
+	                            timepoint_ns when_ns,
+	                            timepoint_ns *out_estimate_ns,
+	                            struct xrt_pose_covariance *out_covariance);
 };
 
 /*
@@ -413,6 +426,20 @@ xrt_tracked_slam_get_tracked_pose(struct xrt_tracked_slam *slam,
                                   struct xrt_space_relation *out_relation)
 {
 	slam->get_tracked_pose(slam, when_ns, out_relation);
+}
+
+//! @public @memberof xrt_tracked_slam
+XRT_NONNULL_ALL static inline bool
+xrt_tracked_slam_get_pose_covariance(struct xrt_tracked_slam *slam,
+                                     timepoint_ns when_ns,
+                                     timepoint_ns *out_estimate_ns,
+                                     struct xrt_pose_covariance *out_covariance)
+{
+	if (slam->get_pose_covariance == NULL) {
+		return false;
+	}
+
+	return slam->get_pose_covariance(slam, when_ns, out_estimate_ns, out_covariance);
 }
 
 /*!

@@ -25,8 +25,8 @@ extern "C" {
 
 //! Compatibility with these values should be checked against @ref vit_api_get_version.
 #define VIT_HEADER_VERSION_MAJOR 2 //!< API Breakages
-#define VIT_HEADER_VERSION_MINOR 0 //!< Backwards compatible API changes
-#define VIT_HEADER_VERSION_PATCH 1 //!< Backw. comp. .h-implemented changes
+#define VIT_HEADER_VERSION_MINOR 1 //!< Backwards compatible API changes
+#define VIT_HEADER_VERSION_PATCH 0 //!< Backw. comp. .h-implemented changes
 
 #define VIT_CAMERA_CALIBRATION_DISTORTION_MAX_COUNT 32
 
@@ -65,6 +65,11 @@ typedef enum vit_result {
 	 * The operation requires an extension that is not enabled.
 	 */
 	VIT_ERROR_NOT_ENABLED = -5,
+
+	/*!
+	 * The requested data is not available for this object.
+	 */
+	VIT_ERROR_NOT_AVAILABLE = -6,
 } vit_result_t;
 
 /*!
@@ -107,6 +112,8 @@ typedef enum vit_tracker_extension {
 	VIT_TRACKER_EXTENSION_POSE_TIMING,
 	//! Optionally provide feature count information with the returned poses
 	VIT_TRACKER_EXTENSION_POSE_FEATURES,
+	//! Optionally provide the covariance of the returned poses
+	VIT_TRACKER_EXTENSION_POSE_COVARIANCE,
 	//! Number of extensions
 	VIT_TRACKER_EXTENSION_COUNT,
 } vit_tracker_extension_t;
@@ -119,6 +126,7 @@ typedef struct vit_tracker_extension_set {
 	bool has_add_imu_calibration;
 	bool has_pose_timing;
 	bool has_pose_features;
+	bool has_pose_covariance;
 } vit_tracker_extension_set_t;
 
 /*!
@@ -244,6 +252,14 @@ typedef struct vit_pose_features {
 } vit_pose_features_t;
 
 /*!
+ * Result of pose covariance request function.
+ */
+typedef struct vit_pose_covariance {
+	//! Row-major 6x6 covariance
+	double matrix[36];
+} vit_pose_covariance_t;
+
+/*!
  * Container of parameters for a pinhole camera calibration (fx, fy, cx, cy)
  * with an optional distortion.
  *
@@ -332,6 +348,7 @@ typedef vit_result_t (*PFN_vit_pose_get_data)(const vit_pose_t *pose, vit_pose_d
 typedef vit_result_t (*PFN_vit_pose_get_timing)(const vit_pose_t *pose, vit_pose_timing_t *out_timing);
 typedef vit_result_t (*PFN_vit_pose_get_features)(const vit_pose_t *pose, uint32_t camera_index,
 												  vit_pose_features_t *out_features);
+typedef vit_result_t (*PFN_vit_pose_get_covariance)(const vit_pose_t *pose, vit_pose_covariance_t *out_covariance);
 
 /*
  *
@@ -489,6 +506,11 @@ vit_result_t vit_pose_get_timing(const vit_pose_t *pose, vit_pose_timing_t *out_
  * The features data becomes invalid when the associated pose gets destroyed.
  */
 vit_result_t vit_pose_get_features(const vit_pose_t *pose, uint32_t camera_index, vit_pose_features_t *out_features);
+
+/*!
+ * Gets the covariance of a given `vit_pose_t`.
+ */
+vit_result_t vit_pose_get_covariance(const vit_pose_t *pose, vit_pose_covariance_t *out_covariance);
 
 #endif
 

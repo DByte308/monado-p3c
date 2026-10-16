@@ -731,6 +731,18 @@ struct xrt_space_relation
 // clang-format on
 
 /*!
+ * The covariance of a pose over the perturbation `[dpx, dpy, dpz, drx, dry, drz]`.
+ *
+ * @see xrt_pose
+ * @ingroup xrt_iface math
+ */
+struct xrt_pose_covariance
+{
+	//! Row-major, `m[row * 6 + col]`.
+	double m[36];
+};
+
+/*!
  * The maximum number of steps that can be in a relation chain.
  *
  * @see xrt_relation_chain::steps
