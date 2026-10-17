@@ -212,6 +212,41 @@ template <typename T> struct WorldGravity
 	}
 };
 
+/*!
+ * How far the world's gravity direction is tilted away from +Y, as a parameter block of its own.
+ *
+ * Only needed when the world comes from somewhere outside the solve, like a SLAM tracker, whose idea of down is only
+ * as good as its own roll and pitch estimate. The tilt is a rotation vector with no Y component, applied to the
+ * nominal direction from the world side, so it matches the rotation half of a world-frame pose covariance.
+ */
+template <typename T> struct WorldGravityTilt
+{
+	static_assert(!std::is_const_v<T>,
+	              "block scalar must not be const — did a `T*` overload deduce T = const double?");
+
+	static constexpr int kNumParameters = 2;
+
+	//! Rotation about world X and world Z, in radians.
+	Vector2<T> tilt_xz;
+
+	WorldGravityTilt() : tilt_xz(Vector2<T>::Zero()) {}
+
+	WorldGravityTilt(Eigen::Ref<const Vector<T, kNumParameters>> parameters) : tilt_xz(parameters) {}
+
+	void
+	pack(Eigen::Ref<Vector<T, kNumParameters>> parameters) const
+	{
+		parameters = this->tilt_xz;
+	}
+
+	//! Tilts the gravity vector @p gravity, which is expected to point along +Y.
+	Vector3<T>
+	apply(const Vector3<T> &gravity) const
+	{
+		return quat_exp_so3(Vector3<T>(this->tilt_xz.x(), T(0), this->tilt_xz.y())) * gravity;
+	}
+};
+
 //! A parameter block for a camera with 2 degrees of freedom, pitch and roll. Yaw is fixed to 0, and it has no position.
 template <typename T> struct PitchRoll
 {

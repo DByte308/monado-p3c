@@ -194,6 +194,8 @@ RerunContext::logSolverMetrics(const SolveSnapshot &snapshot)
 	                  rerun::Scalars(static_cast<double>(snapshot.num_parameter_blocks)));
 	this->stream->log(metrics + "/keyframes", rerun::Scalars(static_cast<double>(snapshot.num_keyframes)));
 	this->stream->log(metrics + "/gravity_m_s2", rerun::Scalars(snapshot.world_gravity_mag));
+	this->stream->log(metrics + "/gravity_tilt_deg",
+	                  rerun::Scalars(snapshot.world_gravity_tilt_rad * 180.0 / M_PI));
 	this->stream->log(metrics + "/late_samples_dropped",
 	                  rerun::Scalars(static_cast<double>(snapshot.num_late_samples_dropped)));
 }

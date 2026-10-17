@@ -72,9 +72,17 @@ constructObservation(SensorFusion *fusion,
 	xrt_pose Tcv_world_cam = sample.Txr_world_cam.value();
 	math_pose_convert_from_opencv(&Tcv_world_cam, &Tcv_world_cam);
 
+	xrt_pose_covariance Tcv_world_cam_covariance{};
+	if (sample.Txr_world_cam_covariance.has_value()) {
+		math_pose_covariance_convert_from_opencv(&sample.Txr_world_cam_covariance.value(),
+		                                         &Tcv_world_cam_covariance);
+	}
+
 	out_observation = {
 	    .camera_idx = sample.camera_index,
 	    .Tcv_world_cam = Tcv_world_cam,
+	    .has_Tcv_world_cam_covariance = sample.Txr_world_cam_covariance.has_value(),
+	    .Tcv_world_cam_covariance = Tcv_world_cam_covariance,
 	    .Tcv_cam_device_seed = device.found_pose->Tcv_cam_device,
 	    .points2d = {},
 	    .points3d = {},
@@ -126,6 +134,14 @@ constexpr double kMaxSeedVelocityMetersPerSecond = 10.0;
 constexpr double kMaxTimeBetweenKeyframesSeconds = 5.0;
 
 constexpr bool kOptimizeWorldGravity = false;
+
+/*!
+ * The tightest the gravity tilt prior is allowed to get, in radians.
+ *
+ * A tracker reporting a near-zero roll and pitch variance would otherwise turn the prior into a stiff constraint that
+ * only makes the solve badly conditioned, for no gain over holding the tilt constant.
+ */
+constexpr double kMinGravityTiltSigmaRad = 1e-4;
 
 /*!
  * Whether to exit early if we hit an RMS floor. Disabled for now since we don't have our noise model tweaked very well.
@@ -352,6 +368,151 @@ typedef ceres::AutoDiffCostFunction<StaticCameraObservationCostFunctor,       //
     StaticCameraObservationCostFunction;
 
 /*!
+ * The IMU preintegration factor, against gravity tilted by @ref WorldGravityTilt.
+ *
+ * Same factor as @ref ImuCostFunctor otherwise, it only has one more block to read the direction of gravity from.
+ */
+struct TiltedGravityImuCostFunctor
+{
+	PreintegratedImuSamples preintegration;
+
+	template <typename T>
+	bool
+	operator()(const T *const world_gravity_parameters,
+	           const T *const world_gravity_tilt_parameters,
+	           const T *const imu_bias_parameters,
+	           const T *const imu_extrinsics_parameters,
+	           const T *const start_keyframe_parameters,
+	           const T *const end_keyframe_parameters,
+	           T *residuals) const
+	{
+		const WorldGravity<T> world_gravity{
+		    Map<const Vector<T, WorldGravity<T>::kNumParameters>>(world_gravity_parameters)};
+		const WorldGravityTilt<T> world_gravity_tilt{
+		    Map<const Vector<T, WorldGravityTilt<T>::kNumParameters>>(world_gravity_tilt_parameters)};
+
+		const ImuBias<T> imu_bias{Map<const Vector<T, ImuBias<T>::kNumParameters>>(imu_bias_parameters)};
+
+		const ImuExtrinsics<T> imu_extrinsics{
+		    Map<const Vector<T, ImuExtrinsics<T>::kNumParameters>>(imu_extrinsics_parameters)};
+
+		const PoseWithVelocity<T> start_T_world_model{
+		    Map<const Vector<T, PoseWithVelocity<T>::kNumParameters>>(start_keyframe_parameters)};
+		const PoseWithVelocity<T> end_T_world_model{
+		    Map<const Vector<T, PoseWithVelocity<T>::kNumParameters>>(end_keyframe_parameters)};
+
+		Vector<T, PreintegratedImuSamples::kNumResiduals> computed_residual;
+		computeImuResidual<T>(this->preintegration,                               //
+		                      imu_extrinsics.toWorldImu(start_T_world_model),     //
+		                      imu_extrinsics.toWorldImu(end_T_world_model),       //
+		                      imu_bias,                                           //
+		                      world_gravity_tilt.apply(world_gravity.toVector()), //
+		                      computed_residual);                                 //
+
+		Map<Vector<T, PreintegratedImuSamples::kNumResiduals>> out_residual(residuals);
+		out_residual = this->preintegration.whitening.cast<T>() * computed_residual;
+
+		return true;
+	}
+};
+
+typedef ceres::AutoDiffCostFunction<TiltedGravityImuCostFunctor,              //
+                                    PreintegratedImuSamples::kNumResiduals,   //
+                                    WorldGravity<double>::kNumParameters,     // world_gravity
+                                    WorldGravityTilt<double>::kNumParameters, // world_gravity_tilt
+                                    ImuBias<double>::kNumParameters,          // imu_bias
+                                    ImuExtrinsics<double>::kNumParameters,    // imu_extrinsics
+                                    PoseWithVelocity<double>::kNumParameters, // start_keyframe
+                                    PoseWithVelocity<double>::kNumParameters> // end_keyframe
+    TiltedGravityImuCostFunction;
+
+/*!
+ * Holds the gravity tilt to zero, as firmly as the world's tracker says its roll and pitch are known.
+ *
+ * Zero is where the tracker itself thinks gravity is: its world is gravity aligned by construction, so any tilt is its
+ * roll and pitch error.
+ */
+struct GravityTiltPriorCostFunctor
+{
+	static constexpr int kNumResiduals = WorldGravityTilt<double>::kNumParameters;
+
+	//! The inverse square root of the tilt covariance.
+	Eigen::Matrix2d sqrt_information;
+
+	template <typename T>
+	bool
+	operator()(const T *const world_gravity_tilt_parameters, T *residuals) const
+	{
+		const WorldGravityTilt<T> world_gravity_tilt{
+		    Map<const Vector<T, WorldGravityTilt<T>::kNumParameters>>(world_gravity_tilt_parameters)};
+
+		Map<Vector2<T>> out_residual(residuals);
+		out_residual = this->sqrt_information.cast<T>() * world_gravity_tilt.tilt_xz;
+
+		return true;
+	}
+};
+
+typedef ceres::AutoDiffCostFunction<GravityTiltPriorCostFunctor,                //
+                                    GravityTiltPriorCostFunctor::kNumResiduals, //
+                                    WorldGravityTilt<double>::kNumParameters>   //
+    GravityTiltPriorCostFunction;
+
+/*!
+ * The gravity tilt prior for this window, taken from the newest camera pose whose world comes with a covariance.
+ *
+ * Only the rotation about world X and Z says anything about gravity. Position and yaw are free directions of the
+ * world tracker, whose covariance only grows with how long it has been running, and are of no use here.
+ *
+ * @return `false` when no observation in the window carries a usable covariance.
+ */
+bool
+gravityTiltPriorLocked(const SensorFusion &fusion, Eigen::Matrix2d &out_sqrt_information)
+{
+	for (uint32_t age = 0; age < fusion.num_keyframes; age++) {
+		const Keyframe &keyframe = fusion.keyframeLocked(age);
+
+		for (uint32_t i = 0; i < keyframe.num_observations; i++) {
+			const DeviceObservation &observation = keyframe.observations[i];
+
+			if (!observation.has_Tcv_world_cam_covariance) {
+				continue;
+			}
+
+			const Map<const Eigen::Matrix<double, 6, 6, Eigen::RowMajor>> covariance(
+			    observation.Tcv_world_cam_covariance.m);
+
+			// [dp, dr] layout, so world X and Z rotation are rows 3 and 5.
+			Eigen::Matrix2d tilt_covariance;
+			tilt_covariance << covariance(3, 3), covariance(3, 5), //
+			    covariance(5, 3), covariance(5, 5);
+
+			if (!tilt_covariance.allFinite()) {
+				continue;
+			}
+
+			const Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> solver(tilt_covariance);
+			if (solver.info() != Eigen::Success) {
+				continue;
+			}
+
+			const Eigen::Vector2d inv_sigmas =
+			    solver.eigenvalues()
+			        .cwiseMax(kMinGravityTiltSigmaRad * kMinGravityTiltSigmaRad)
+			        .cwiseSqrt()
+			        .cwiseInverse();
+
+			out_sqrt_information =
+			    solver.eigenvectors() * inv_sigmas.asDiagonal() * solver.eigenvectors().transpose();
+
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/*!
  * Evaluates @p inner's residuals where the states actually are, but its jacobians at the points those states are
  * anchored at.
  *
@@ -486,6 +647,7 @@ struct ParameterBlockRef
 	enum class Kind
 	{
 		WorldGravity,
+		WorldGravityTilt,
 		ImuExtrinsics,
 		DeviceKeyframe,
 		KeyframeImuBias,
@@ -703,6 +865,9 @@ struct ParameterBlocks
 	// The world has a single magnitude of gravity (static parameter if kOptimizeWorldGravity)
 	SeedableVector<double, WorldGravity<double>::kNumParameters> world_gravity;
 
+	//! How far gravity is tilted from world +Y, constant unless the world's tracker gave a prior for it.
+	SeedableVector<double, WorldGravityTilt<double>::kNumParameters> world_gravity_tilt;
+
 	//! The IMU extrinsics for the device.
 	SeedableVector<double, ImuExtrinsics<double>::kNumParameters> imu_extrinsics;
 
@@ -763,6 +928,9 @@ struct ParameterBlocks
 		case ParameterBlockRef::Kind::WorldGravity:
 			return this->world_gravity.seeded ? this->world_gravity.vec.data() : nullptr;
 
+		case ParameterBlockRef::Kind::WorldGravityTilt:
+			return this->world_gravity_tilt.seeded ? this->world_gravity_tilt.vec.data() : nullptr;
+
 		case ParameterBlockRef::Kind::ImuExtrinsics: {
 			auto &block = this->imu_extrinsics;
 			return block.seeded ? block.vec.data() : nullptr;
@@ -809,6 +977,7 @@ struct ParameterBlocks
 		 * dimensionality, and therefore, there is no need to FEJ the biases or auxiliary variables".
 		 */
 		case ParameterBlockRef::Kind::WorldGravity:
+		case ParameterBlockRef::Kind::WorldGravityTilt:
 		case ParameterBlockRef::Kind::ImuExtrinsics:
 		case ParameterBlockRef::Kind::KeyframeImuBias: return nullptr;
 
@@ -1039,14 +1208,14 @@ integrateOnce(timepoint_ns &pose_ns,
 }
 
 static void
-integrateToTimestampHistory(const double world_gravity_mag,
+integrateToTimestampHistory(const xrt_vec3_f64 &world_gravity,
                             DeviceSolveState &inout_solve,
                             const std::span<const xrt_imu_sample> imu_samples,
                             m_relation_history *relation_history)
 {
 	assert(imu_samples.size() > 0);
 
-	const Vector3d gravity_vec = {0, world_gravity_mag, 0};
+	const Vector3d gravity_vec = map_vec3_f64(world_gravity);
 
 	/*
 	 * The solve holds the LED model pose, but the samples are in the IMU's frame, so integrate the IMU's pose and
@@ -1207,6 +1376,9 @@ struct SensorFusionProblem
 	 */
 	bool marginalization_lists_stale{false};
 
+	//! Whether the current build holds the gravity tilt to a prior, rather than constant.
+	bool has_gravity_tilt_prior{false};
+
 	SensorFusionProblem()
 	    : parameter_blocks(),           //
 	      quaternion_manifold(),        //
@@ -1224,6 +1396,7 @@ struct SensorFusionProblem
 	{
 		switch (kind) {
 		case ParameterBlockRef::Kind::WorldGravity: return WorldGravity<double>::kNumParameters;
+		case ParameterBlockRef::Kind::WorldGravityTilt: return WorldGravityTilt<double>::kNumParameters;
 		case ParameterBlockRef::Kind::ImuExtrinsics: return ImuExtrinsics<double>::kNumParameters;
 		case ParameterBlockRef::Kind::DeviceKeyframe: return PoseWithVelocity<double>::kNumParameters;
 		case ParameterBlockRef::Kind::KeyframeImuBias: return ImuBias<double>::kNumParameters;
@@ -1239,6 +1412,7 @@ struct SensorFusionProblem
 	{
 		switch (kind) {
 		case ParameterBlockRef::Kind::WorldGravity: return nullptr;
+		case ParameterBlockRef::Kind::WorldGravityTilt: return nullptr;
 		case ParameterBlockRef::Kind::ImuExtrinsics: return &this->quaternion_manifold;
 		case ParameterBlockRef::Kind::DeviceKeyframe: return &this->pose_with_velocity_manifold;
 		case ParameterBlockRef::Kind::KeyframeImuBias: return nullptr;
@@ -1309,6 +1483,7 @@ struct SensorFusionProblem
 	{
 		switch (ref.kind) {
 		case ParameterBlockRef::Kind::WorldGravity:
+		case ParameterBlockRef::Kind::WorldGravityTilt:
 			// Added unconditionally, every build.
 			return true;
 
@@ -1479,6 +1654,18 @@ struct SensorFusionProblem
 				// Stays at whatever it was seeded with, and the IMU factors read it as a constant.
 				problem.SetParameterBlockConstant(blocks.world_gravity.data());
 			}
+		}
+
+		// World gravity tilt, held constant further down unless there is a prior for it
+		{
+			if (!blocks.world_gravity_tilt.seeded) {
+				WorldGravityTilt<double>().pack(blocks.world_gravity_tilt.seedVec());
+			}
+
+			this->addParameterBlockLocked(blocks.world_gravity_tilt.data(),         //
+			                              WorldGravityTilt<double>::kNumParameters, //
+			                              nullptr,                                  //
+			                              {ParameterBlockRef::Kind::WorldGravityTilt, 0});
 		}
 
 		/*
@@ -1737,6 +1924,28 @@ struct SensorFusionProblem
 			}
 		}
 
+		/*
+		 * Gravity tilt prior. Only worth having when IMU factors are going to read the tilt, and only possible
+		 * when the world's tracker says how well it knows its own roll and pitch. Otherwise the world is taken
+		 * to be exactly gravity aligned, as it always was before.
+		 *
+		 * The prior restates what the tracker believes right now, so it is kept out of the marginalization
+		 * lists. Folding it into the prior every build would count the same belief again with every keyframe.
+		 */
+		Eigen::Matrix2d tilt_sqrt_information;
+		this->has_gravity_tilt_prior =
+		    keyframe_mask != 0 && gravityTiltPriorLocked(fusion, tilt_sqrt_information);
+
+		if (this->has_gravity_tilt_prior) {
+			problem.AddResidualBlock(                                        //
+			    new GravityTiltPriorCostFunction(                            //
+			        new GravityTiltPriorCostFunctor{tilt_sqrt_information}), //
+			    nullptr,                                                     //
+			    blocks.world_gravity_tilt.data());                           //
+		} else {
+			problem.SetParameterBlockConstant(blocks.world_gravity_tilt.data());
+		}
+
 		// IMU preintegration residuals
 
 		// Only do this if the device is in the solve at all
@@ -1773,17 +1982,19 @@ struct SensorFusionProblem
 				blocks.keyframe_marginalization_residuals[start_age_idx].push_back(
 				    problem.AddResidualBlock(
 				        anchorJacobians( //
-				            new ImuCostFunction(
-				                new ImuCostFunctor({preintegration.imu_preintegration})), //
+				            new TiltedGravityImuCostFunction(new TiltedGravityImuCostFunctor(
+				                {preintegration.imu_preintegration})), //
 				            {
 				                {blocks.world_gravity.anchorData(), nullptr},
+				             {blocks.world_gravity_tilt.anchorData(), nullptr},
 				                {start_imu_bias_block.anchorData(), nullptr},
 				                {blocks.imu_extrinsics.anchorData(), &this->quaternion_manifold},
 				                {start_keyframe_block.anchorData(), &this->pose_with_velocity_manifold},
 				                {end_keyframe_block.anchorData(), &this->pose_with_velocity_manifold},
 				            }),
 				        nullptr,
-				        blocks.world_gravity.data(), //
+				        blocks.world_gravity.data(),      //
+				        blocks.world_gravity_tilt.data(), //
 				        // Preintegrate with the IMU bias of the *start* keyframe
 				        start_imu_bias_block.data(),  //
 				        blocks.imu_extrinsics.data(), //

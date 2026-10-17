@@ -86,6 +86,12 @@ struct DeviceObservation
 	//! The camera pose at the timestamp
 	xrt_pose Tcv_world_cam;
 
+	//! Whether @ref Tcv_world_cam_covariance holds anything, it does not for cameras that are taken as exact.
+	bool has_Tcv_world_cam_covariance;
+
+	//! The covariance of @ref Tcv_world_cam, in the same convention as @ref xrt_pose_covariance.
+	xrt_pose_covariance Tcv_world_cam_covariance;
+
 	//! The seed cam->device transform
 	xrt_pose Tcv_cam_device_seed;
 
@@ -402,6 +408,15 @@ struct SolveSnapshot
 
 	//! Solved gravity magnitude, in meters per second squared.
 	double world_gravity_mag{0.0};
+
+	//! Solved gravity vector, in meters per second squared, which is the magnitude tilted by the solved tilt.
+	xrt_vec3_f64 world_gravity{};
+
+	//! Solved tilt of gravity away from world +Y, in radians.
+	double world_gravity_tilt_rad{0.0};
+
+	//! Whether the solve had a gravity tilt prior to hold the tilt to, rather than holding it constant.
+	bool has_world_gravity_tilt_prior{false};
 
 	uint64_t num_late_samples_dropped{0};
 

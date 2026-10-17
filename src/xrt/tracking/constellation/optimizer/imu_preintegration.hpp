@@ -280,7 +280,7 @@ computeImuResidual(const PreintegratedImuSamples &imu_preintegration,
                    const PoseWithVelocity<T> &start_T_world_device,
                    const PoseWithVelocity<T> &end_T_world_device,
                    const ImuBias<T> &imu_bias,
-                   const WorldGravity<T> &world_gravity,
+                   const Vector3<T> &gravity_vector,
                    Vector<T, PreintegratedImuSamples::kNumResiduals> &residual)
 {
 	Quaternion<T> Q_world_device_start;
@@ -289,8 +289,6 @@ computeImuResidual(const PreintegratedImuSamples &imu_preintegration,
 
 	Quaternion<T> end_Q_world_device;
 	end_T_world_device.getQuaternion(end_Q_world_device);
-
-	Vector3<T> gravity_vector = world_gravity.toVector();
 
 	// I'm sure we've all seen these exact formulas a million times.
 	auto end_predicted_Q_start = start_Q_device_world * end_Q_world_device;
@@ -381,7 +379,7 @@ struct ImuCostFunctor
 		                      imu_extrinsics.toWorldImu(start_T_world_model), //
 		                      imu_extrinsics.toWorldImu(end_T_world_model),   //
 		                      imu_bias,                                       //
-		                      world_gravity,                                  //
+		                      world_gravity.toVector(),                       //
 		                      computed_residual);                             //
 
 		Map<Vector<T, PreintegratedImuSamples::kNumResiduals>> out_residual(residuals);
