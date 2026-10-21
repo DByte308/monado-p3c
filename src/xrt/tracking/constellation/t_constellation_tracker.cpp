@@ -215,7 +215,7 @@ CameraSample::CameraSample(t_blob_observation &blobservation, Camera *camera)
 	this->blob_count = blobservation.num_blobs;
 
 	// Get the camera pose
-	this->Txr_world_cam = camera->getWorldPose(blobservation.timestamp_ns);
+	this->Txr_world_cam = camera->getWorldPose(blobservation.timestamp_ns, &this->Txr_world_cam_covariance);
 
 	this->device_states = {};
 	this->device_count = 0;
@@ -345,8 +345,12 @@ Camera::~Camera()
 }
 
 std::optional<xrt_pose>
-Camera::getWorldPose(timepoint_ns when_ns)
+Camera::getWorldPose(timepoint_ns when_ns, std::optional<xrt_pose_covariance> *out_covariance)
 {
+	if (out_covariance != nullptr) {
+		out_covariance->reset();
+	}
+
 	std::shared_ptr<CameraMosaic> mosaic = this->mosaic.lock();
 	U_ASSERT_WEAK_PTR_RET(
 	    mosaic, "Camera's mosaic was destroyed while we still had a pointer to it, this should never happen",
@@ -365,6 +369,18 @@ Camera::getWorldPose(timepoint_ns when_ns)
 
 	xrt_pose Txr_world_cam;
 	math_pose_transform(&Txr_world_origin.value(), &this->locked_data.Txr_origin_cam, &Txr_world_cam);
+
+	if (out_covariance != nullptr) {
+		if (auto Txr_world_origin_cov = mosaic->getTrackingOriginCovariance(when_ns)) {
+			xrt_pose_covariance Txr_world_cam_cov;
+			math_pose_covariance_transform_child(&Txr_world_origin.value(),         //
+			                                     &this->locked_data.Txr_origin_cam, //
+			                                     &Txr_world_origin_cov.value(),     //
+			                                     &Txr_world_cam_cov);               //
+			*out_covariance = Txr_world_cam_cov;
+		}
+	}
+
 	return Txr_world_cam;
 }
 
@@ -1159,6 +1175,21 @@ CameraMosaic::getTrackingOriginPose(timepoint_ns when_ns)
 	}
 
 	return std::optional<xrt_pose>(XRT_POSE_IDENTITY);
+}
+
+std::optional<xrt_pose_covariance>
+CameraMosaic::getTrackingOriginCovariance(timepoint_ns when_ns)
+{
+	if (this->tracking_origin == nullptr) {
+		return std::nullopt;
+	}
+
+	xrt_pose_covariance covariance;
+	if (!t_constellation_tracker_tracking_source_get_pose_covariance(this->tracking_origin, when_ns, &covariance)) {
+		return std::nullopt;
+	}
+
+	return covariance;
 }
 
 /*

@@ -257,6 +257,19 @@ struct t_constellation_tracker_tracking_source
 	void (*get_tracked_pose)(struct t_constellation_tracker_tracking_source *,
 	                         int64_t when_ns,
 	                         struct xrt_space_relation *out_relation);
+
+	/*!
+	 * Get the covariance of the pose returned by @ref get_tracked_pose. Optional, NULL is treated as exact
+	 *
+	 * @param      when_ns        The time to get the covariance at.
+	 * @param[out] out_covariance The covariance, in the same frame as the tracked pose.
+	 *
+	 * @return Whether @p out_covariance was filled in, false if the source can't currently
+	 *         estimate it.
+	 */
+	bool (*get_pose_covariance)(struct t_constellation_tracker_tracking_source *,
+	                            int64_t when_ns,
+	                            struct xrt_pose_covariance *out_covariance);
 };
 
 /*!
@@ -273,6 +286,28 @@ t_constellation_tracker_tracking_source_get_tracked_pose(
     struct xrt_space_relation *out_relation)
 {
 	tracking_source->get_tracked_pose(tracking_source, when_ns, out_relation);
+}
+
+/*!
+ * Helper function for @ref t_constellation_tracker_tracking_source::get_pose_covariance.
+ *
+ * Returns false if the source doesn't provide covariances.
+ *
+ * @copydoc t_constellation_tracker_tracking_source::get_pose_covariance
+ *
+ * @public @memberof t_constellation_tracker_tracking_source
+ */
+XRT_NONNULL_ALL static inline bool
+t_constellation_tracker_tracking_source_get_pose_covariance(
+    struct t_constellation_tracker_tracking_source *tracking_source,
+    int64_t when_ns,
+    struct xrt_pose_covariance *out_covariance)
+{
+	if (tracking_source->get_pose_covariance == NULL) {
+		return false;
+	}
+
+	return tracking_source->get_pose_covariance(tracking_source, when_ns, out_covariance);
 }
 
 

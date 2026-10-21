@@ -135,6 +135,8 @@ public: // Fields
 
 	//! The camera's position in the constellation tracker's tracking origin
 	std::optional<xrt_pose> Txr_world_cam{std::nullopt};
+	//! The covariance of @ref Txr_world_cam, if the tracking origin reports one, otherwise the pose is exact.
+	std::optional<xrt_pose_covariance> Txr_world_cam_covariance{std::nullopt};
 
 	std::array<DeviceState, XRT_CONSTELLATION_MAX_DEVICES> device_states{};
 	uint32_t device_count{};
@@ -284,7 +286,7 @@ public: // Methods (t_constellation_tracker.cpp)
 	operator=(Camera &&) = delete;
 
 	std::optional<xrt_pose>
-	getWorldPose(timepoint_ns when_ns);
+	getWorldPose(timepoint_ns when_ns, std::optional<xrt_pose_covariance> *out_covariance = nullptr);
 
 	void
 	deferSampleToSlowThread(CameraSample &sample);
@@ -344,6 +346,9 @@ public: // Methods
 
 	std::optional<xrt_pose>
 	getTrackingOriginPose(timepoint_ns when_ns);
+
+	std::optional<xrt_pose_covariance>
+	getTrackingOriginCovariance(timepoint_ns when_ns);
 };
 
 struct DeviceLastPose
