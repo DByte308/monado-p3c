@@ -1032,6 +1032,70 @@ math_pose_convert_from_opencv(const struct xrt_pose *in, struct xrt_pose *out)
 	math_pose_transform(&tmp, &yz_flip, out);
 }
 
+using PoseCovarianceMatrix = Eigen::Matrix<double, 6, 6, Eigen::RowMajor>;
+
+static void
+transform_pose_covariance(const PoseCovarianceMatrix &jacobian,
+                          const struct xrt_pose_covariance *in,
+                          struct xrt_pose_covariance *out)
+{
+	const PoseCovarianceMatrix cov = Eigen::Map<const PoseCovarianceMatrix>(in->m);
+	Eigen::Map<PoseCovarianceMatrix>(out->m) = jacobian * cov * jacobian.transpose();
+}
+
+extern "C" void
+math_pose_covariance_transform_parent(const struct xrt_pose *transform,
+                                      const struct xrt_pose_covariance *in,
+                                      struct xrt_pose_covariance *out)
+{
+	assert(transform != NULL);
+	assert(in != NULL);
+	assert(out != NULL);
+
+	const Eigen::Matrix3d R = orientation(*transform).toRotationMatrix().cast<double>();
+
+	PoseCovarianceMatrix J = PoseCovarianceMatrix::Zero();
+	J.block<3, 3>(0, 0) = R;
+	J.block<3, 3>(3, 3) = R;
+
+	transform_pose_covariance(J, in, out);
+}
+
+extern "C" void
+math_pose_covariance_transform_child(const struct xrt_pose *pose,
+                                     const struct xrt_pose *offset,
+                                     const struct xrt_pose_covariance *in,
+                                     struct xrt_pose_covariance *out)
+{
+	assert(pose != NULL);
+	assert(offset != NULL);
+	assert(in != NULL);
+	assert(out != NULL);
+
+	const Eigen::Vector3d lever_arm = (orientation(*pose) * position(*offset)).cast<double>();
+
+	Eigen::Matrix3d a_skew;
+	a_skew << 0, -lever_arm.z(), lever_arm.y(), //
+	    lever_arm.z(), 0, -lever_arm.x(),       //
+	    -lever_arm.y(), lever_arm.x(), 0;       //
+
+	PoseCovarianceMatrix J = PoseCovarianceMatrix::Identity();
+	J.block<3, 3>(0, 3) = -a_skew;
+
+	transform_pose_covariance(J, in, out);
+}
+
+extern "C" void
+math_pose_covariance_convert_from_opencv(const struct xrt_pose_covariance *in, struct xrt_pose_covariance *out)
+{
+	const struct xrt_pose yz_flip = {
+	    {1.0, 0.0, 0.0, 0.0},
+	    {0.0, 0.0, 0.0},
+	};
+
+	math_pose_covariance_transform_parent(&yz_flip, in, out);
+}
+
 extern "C" void
 math_space_relation_convert_from_opencv(const struct xrt_space_relation *in, struct xrt_space_relation *out)
 {

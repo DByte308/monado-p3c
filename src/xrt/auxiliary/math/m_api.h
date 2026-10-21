@@ -866,6 +866,52 @@ math_pose_transform_point(const struct xrt_pose *transform, const struct xrt_vec
 void
 math_pose_convert_from_opencv(const struct xrt_pose *in, struct xrt_pose *out);
 
+/*!
+ * Move a pose covariance into a new parent frame.
+ *
+ * Given the covariance @p in of a pose, computes the covariance of that pose after applying @p transform to it, as in
+ * @ref math_pose_transform.
+ *
+ * The input and output may be the same pointer.
+ *
+ * @relates xrt_pose_covariance
+ * @ingroup aux_math
+ */
+void
+math_pose_covariance_transform_parent(const struct xrt_pose *transform,
+                                      const struct xrt_pose_covariance *in,
+                                      struct xrt_pose_covariance *out);
+
+/*!
+ * Get the covariance of a child frame
+ *
+ * Given the covariance @p in of @p pose, computes the covariance of @p offset inside it, as in
+ * `math_pose_transform(pose, offset, ...)`.
+ *
+ * The input and output may be the same pointer.
+ *
+ * @relates xrt_pose_covariance
+ * @ingroup aux_math
+ */
+void
+math_pose_covariance_transform_child(const struct xrt_pose *pose,
+                                     const struct xrt_pose *offset,
+                                     const struct xrt_pose_covariance *in,
+                                     struct xrt_pose_covariance *out);
+
+/*!
+ * Convert a pose covariance from the OpenCV coordinate system to the OpenXR coordinate system and back.
+ *
+ * Covariance equivalent of @ref math_pose_convert_from_opencv.
+ *
+ * The input and output may be the same pointer.
+ *
+ * @relates xrt_pose_covariance
+ * @ingroup aux_math
+ */
+void
+math_pose_covariance_convert_from_opencv(const struct xrt_pose_covariance *in, struct xrt_pose_covariance *out);
+
 
 /*
  *
