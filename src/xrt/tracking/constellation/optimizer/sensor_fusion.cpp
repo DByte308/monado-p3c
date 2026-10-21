@@ -1457,8 +1457,7 @@ struct SensorFusionProblem
 		{
 			// Seed before adding as parameter
 			if (!blocks.world_gravity.seeded) {
-				// @todo Pull the calibrated world gravity from the rig calibration
-				WorldGravity<double>().pack(blocks.world_gravity.seedVec());
+				WorldGravity<double>(fusion.seed_world_gravity_mag).pack(blocks.world_gravity.seedVec());
 			}
 
 			this->addParameterBlockLocked(blocks.world_gravity.data(),          //
@@ -2436,11 +2435,13 @@ SensorFusion::pullReadyCameraSamplesLocked(timepoint_ns now_ns, std::vector<cons
 SensorFusion::SensorFusion(ceres::Context *context,
                            bool deterministic,
                            t_constellation_device_id_t id,
-                           const t_constellation_tracker_led_model *led_model)
+                           const t_constellation_tracker_led_model *led_model,
+                           double world_gravity_mag)
     : context(context),                                    //
       log_level(debug_get_log_option_sensor_fusion_log()), //
       deterministic(deterministic),                        //
       device(id, led_model),                               //
+      seed_world_gravity_mag(world_gravity_mag),           //
       sample_queue()                                       //
 {
 	this->problem = new SensorFusionProblem();

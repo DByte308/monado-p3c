@@ -64,6 +64,11 @@ struct t_constellation_tracker_camera_mosaic
 	 */
 	struct t_constellation_tracker_tracking_source *tracking_origin;
 
+	/*!
+	 * The magnitude of gravity the tracking origin uses, Basalt hard-codes 9.81
+	 */
+	double tracking_origin_gravity_m_s2;
+
 	//! The cameras in this mosaic, with their blob sinks filled in by the constellation tracker.
 	struct t_constellation_tracker_camera cameras[XRT_TRACKING_MAX_CAMS];
 	//! The number of cameras in this mosaic.

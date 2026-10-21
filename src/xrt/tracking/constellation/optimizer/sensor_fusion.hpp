@@ -460,6 +460,9 @@ public: // Fields
 
 	Device device;
 
+	//! The gravity magnitude the world gravity block is seeded with.
+	const double seed_world_gravity_mag;
+
 	/*!
 	 * Camera samples handed over by @ref pushCameraSample, in arrival order, waiting to be folded into the
 	 * window by the fusion thread.
@@ -560,7 +563,8 @@ public: // Methods
 	SensorFusion(ceres::Context *context,
 	             bool deterministic,
 	             t_constellation_device_id_t id,
-	             const t_constellation_tracker_led_model *led_model);
+	             const t_constellation_tracker_led_model *led_model,
+	             double world_gravity_mag);
 
 	~SensorFusion();
 

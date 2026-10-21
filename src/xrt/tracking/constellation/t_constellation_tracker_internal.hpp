@@ -337,6 +337,8 @@ public: // Fields
 
 	t_constellation_tracker_tracking_source *tracking_origin;
 
+	double world_gravity_m_s2;
+
 public: // Methods
 	CameraMosaic(ConstellationTracker *tracker,
 	             const t_constellation_tracker_camera_mosaic &mosaic_params,

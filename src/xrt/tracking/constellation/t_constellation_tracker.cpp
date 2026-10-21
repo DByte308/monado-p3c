@@ -1153,6 +1153,9 @@ CameraMosaic::CameraMosaic(ConstellationTracker *tracker,
     : index(index)
 {
 	this->tracking_origin = mosaic_params.tracking_origin;
+	this->world_gravity_m_s2 = mosaic_params.tracking_origin_gravity_m_s2 > 0.0
+	                               ? mosaic_params.tracking_origin_gravity_m_s2
+	                               : MATH_GRAVITY_M_S2;
 
 	// NOTE: the stability of this vector is important since we're passing to C callbacks and APIs!
 	this->cameras.reserve(mosaic_params.num_cameras);
@@ -1512,11 +1515,21 @@ ConstellationTracker::addDevice(t_constellation_tracker_device_params *params, t
 		this->data_recorder->recordDeviceInfo(*new_device);
 	}
 
+	// The fusion has one world, so it takes its gravity from the first mosaic that defines one.
+	double world_gravity_m_s2 = MATH_GRAVITY_M_S2;
+	for (auto &mosaic : this->mosaics) {
+		if (mosaic->tracking_origin != nullptr) {
+			world_gravity_m_s2 = mosaic->world_gravity_m_s2;
+			break;
+		}
+	}
+
 	new_device->sensor_fusion = std::make_unique<sensor_fusion::SensorFusion>( //
 	    this->ceres_context.get(),                                             //
 	    this->deterministic,                                                   //
 	    id,                                                                    //
-	    new_device->search_model->led_model);                                  //
+	    new_device->search_model->led_model,                                   //
+	    world_gravity_m_s2);                                                   //
 
 	for (auto &mosaic : this->mosaics) {
 		for (auto &camera : mosaic->cameras) {
