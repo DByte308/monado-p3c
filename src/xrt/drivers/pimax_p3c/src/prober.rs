@@ -3,15 +3,10 @@ use crate::device::camera::Cameras;
 use crate::device::os_hid::OsHid;
 use crate::device::session::Interfaces;
 use crate::xrt::{cJSON, xrt_bus_type, xrt_device, xrt_device_destroy, xrt_prober, xrt_prober_device, xrt_prober_found_func_t, xrt_prober_open_hid_interface, XRT_MAX_DEVICES_PER_PROBE};
-use pimax_protocol::{pimax_device, CommandDevice, ControllerStatusStream, HmdStatusStream, LogStream};
+use pimax_protocol::{pimax_device, CommandDevice, ControllerStatusStream, HmdStatusStream, LogStream, IFACE_STATUS_HMD, IFACE_STATUS_CONTROLLER, IFACE_MCU_LOG, IFACE_DISPLAY_LOG, IFACE_COMMAND};
 use std::os::raw::c_int;
 use std::ptr;
-
-const IFACE_COMMAND: c_int = 0;
-const IFACE_IMU_500HZ: c_int = 1;
-const IFACE_IMU_1KHZ: c_int = 2;
-const IFACE_LOG: c_int = 3;
-const IFACE_DISPLAY_LOG: c_int = 0;
+use pimax_protocol::pimax_device::PimaxP3CDevice;
 
 const _: xrt_prober_found_func_t = Some(pimax_found);
 
@@ -23,17 +18,9 @@ fn is_usb(dev: *mut xrt_prober_device, vendor_id: u32, product_id: u32) -> bool 
 }
 
 fn find_display_mcu(
-    main_mcu: *mut xrt_prober_device,
     devices: &[*mut xrt_prober_device],
+    device: PimaxP3CDevice,
 ) -> Option<*mut xrt_prober_device> {
-    let device = match unsafe { (*main_mcu).product_id } as u32 {
-        xrt::PIMAX_HID_PID_P3C10 => pimax_device::P3C10,
-        xrt::PIMAX_HID_PID_P3C9 => pimax_device::P3C9,
-        xrt::PIMAX_HID_PID_K10 => pimax_device::K10,
-        xrt::PIMAX_HID_PID_K11 => pimax_device::K11,
-        _ => return None
-    };
-
     devices
         .iter()
         .copied()
@@ -53,15 +40,15 @@ fn open_interfaces(
     main_mcu: *mut xrt_prober_device,
     display_mcu: Option<*mut xrt_prober_device>,
 ) -> Option<Interfaces> {
-    let imu_1khz = open_hid(xp, main_mcu, IFACE_IMU_1KHZ)?;
-    let imu_500hz = open_hid(xp, main_mcu, IFACE_IMU_500HZ);
-    let mcu_log = open_hid(xp, main_mcu, IFACE_LOG);
+    let imu_hmd = open_hid(xp, main_mcu, IFACE_STATUS_HMD)?;
+    let imu_controller = open_hid(xp, main_mcu, IFACE_STATUS_CONTROLLER);
+    let mcu_log = open_hid(xp, main_mcu, IFACE_MCU_LOG);
     let panel_log = display_mcu.and_then(|d| open_hid(xp, d, IFACE_DISPLAY_LOG));
     let cmd = open_hid(xp, main_mcu, IFACE_COMMAND)?;
     Some(Interfaces {
         cmd: CommandDevice::new(cmd),
-        imu_1khz: HmdStatusStream::new(imu_1khz),
-        imu_500hz: imu_500hz.map(ControllerStatusStream::new),
+        imu_1khz: HmdStatusStream::new(imu_hmd),
+        imu_500hz: imu_controller.map(ControllerStatusStream::new),
         mcu_log: mcu_log.map(LogStream::new),
         panel_log: panel_log.map(LogStream::new),
     })
@@ -157,7 +144,15 @@ pub unsafe extern "C" fn pimax_found(
 ) -> c_int {
     let devices = unsafe { std::slice::from_raw_parts(devices, device_count) };
     let main_mcu = devices[index];
-    let Some(interfaces) = open_interfaces(xp, main_mcu, find_display_mcu(main_mcu, devices))
+    let pimax_device_type = match unsafe { (*main_mcu).product_id } as u32 {
+        xrt::PIMAX_HID_PID_P3C10 => pimax_device::P3C10,
+        xrt::PIMAX_HID_PID_P3C9 => pimax_device::P3C9,
+        xrt::PIMAX_HID_PID_K10 => pimax_device::K10,
+        xrt::PIMAX_HID_PID_K11 => pimax_device::K11,
+        _ => return 0
+    };
+    let display_mcu = find_display_mcu(devices, pimax_device_type);
+    let Some(interfaces) = open_interfaces(xp, main_mcu, display_mcu)
     else {
         eprintln!("[pimax] failed to open the HID interfaces");
         return 0;
