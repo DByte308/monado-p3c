@@ -4,7 +4,7 @@ use crate::device::tracking::{Latest, Tracking};
 use crate::util::{create_xrt_imu_sample, now_ns};
 use pimax_protocol::status::controller::ControllerStatus;
 use pimax_protocol::status::hmd::HmdStatus;
-use pimax_protocol::{ControllerStatusStream, Error, HmdStatusStream, ImuPoll};
+use pimax_protocol::{ControllerStatusStream, Error, HmdStatusStream, ImuFormat, ImuPoll};
 
 use pimax_protocol::device::PimaxSubDevice;
 use std::sync::Arc;
@@ -32,10 +32,8 @@ fn subtract_bias(gyro_dps: [f32; 3], bias: [f32; 3]) -> [f32; 3] {
 }
 
 pub(super) struct StatusSession {
-    /// MI_02, the headset's status stream.
-    imu_1khz: HmdStatusStream,
-    /// MI_01, the controllers' status stream.
-    imu_500hz: Option<ControllerStatusStream>,
+    hmd_status_stream: HmdStatusStream,
+    controller_status_stream: Option<ControllerStatusStream>,
     reports: Reports,
     stop: Arc<AtomicBool>,
 }
@@ -46,14 +44,14 @@ struct Reports {
 
 impl StatusSession {
     pub(super) fn new(
-        imu_1khz: HmdStatusStream,
-        imu_500hz: Option<ControllerStatusStream>,
+        hmd_status_stream: HmdStatusStream,
+        controller_status_stream: Option<ControllerStatusStream>,
         tracking: Arc<Tracking>,
         stop: Arc<AtomicBool>,
     ) -> Self {
         Self {
-            imu_1khz,
-            imu_500hz,
+            hmd_status_stream,
+            controller_status_stream,
             reports: Reports { tracking },
             stop,
         }
@@ -62,16 +60,16 @@ impl StatusSession {
     /// Blocks on the headset's stream so each report is timestamped on the host as soon as it
     /// lands.
     pub(super) fn run(&mut self) -> Result<(), Error> {
-        self.imu_1khz.set_format(HMD_FORMAT);
-        if let Some(imu) = self.imu_500hz.as_mut() {
+        self.hmd_status_stream.set_format(HMD_FORMAT);
+        if let Some(imu) = self.controller_status_stream.as_mut() {
             imu.set_format(CONTROLLER_FORMAT, CONTROLLER_FORMAT);
         }
 
         while !self.stop.load(Ordering::Relaxed) {
-            if let ImuPoll::Report(report) = self.imu_1khz.poll(HMD_POLL_MS)? {
+            if let ImuPoll::Report(report) = self.hmd_status_stream.poll(HMD_POLL_MS)? {
                 self.reports.on_hmd_status(report);
             }
-            if let Some(imu) = &self.imu_500hz {
+            if let Some(imu) = &self.controller_status_stream {
                 for _ in 0..CONTROLLER_BURST {
                     match imu.poll(0)? {
                         ImuPoll::Idle => break,
@@ -99,9 +97,8 @@ impl Reports {
         let accel_m_s2 = to_headset_frame_vec(sample.accel.map(|g| g * GRAVITY_M_S2).into());
         let gyro_rad_s = to_headset_frame_vec(sample.gyro.map(|dps| dps.to_radians()).into());
 
-        if self.tracking.slam.get().is_some() {
-            self.tracking
-                .queue_imu(create_xrt_imu_sample(host_ns, accel_m_s2, gyro_rad_s));
+        if let Some(tracking) = self.tracking.slam.get() {
+            tracking.push_imu(create_xrt_imu_sample(host_ns, accel_m_s2, gyro_rad_s));
         }
 
         *self.tracking.hmd_status.lock().unwrap() = Some(Latest {

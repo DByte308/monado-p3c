@@ -6,11 +6,10 @@ use crate::xrt::skew_tracker::SkewTracker;
 use crate::xrt::*;
 use pimax_protocol::status::hmd::HmdStatus;
 
+use arraydeque::{ArrayDeque, Wrapping};
 use pimax_protocol::status::controller::ControllerStatus;
 use std::f32::consts::FRAC_1_SQRT_2;
-use std::sync::{Condvar, Mutex, OnceLock};
-use std::time::Duration;
-use arraydeque::{ArrayDeque, Wrapping};
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy)]
 pub struct Latest<T> {
@@ -34,10 +33,6 @@ pub struct Tracking {
     pub hmd_status: Mutex<Option<Latest<HmdStatus>>>,
     pub controller_status: [Mutex<Option<Latest<ControllerStatus>>>; 2],
     controller_haptic_queue: Mutex<ArrayDeque<ControllerHapticFrame, 16, Wrapping>>,
-    /// Basalt's input queues are bounded and a push into a full one blocks, so nothing that has
-    /// to stay responsive (the status thread) may call into the tracker directly.
-    imu_queue: Mutex<ArrayDeque<xrt_imu_sample, 512, Wrapping>>,
-    imu_queued: Condvar,
 }
 
 impl Tracking {
@@ -50,21 +45,7 @@ impl Tracking {
             hmd_status: Mutex::new(None),
             controller_status: [Mutex::new(None), Mutex::new(None)],
             controller_haptic_queue: Mutex::new(ArrayDeque::new()),
-            imu_queue: Mutex::new(ArrayDeque::new()),
-            imu_queued: Condvar::new(),
         }
-    }
-
-    pub fn queue_imu(&self, reading: xrt_imu_sample) {
-        let mut q = self.imu_queue.lock().unwrap();
-        q.push_back(reading);
-        self.imu_queued.notify_one();
-    }
-
-    pub fn take_imu(&self, timeout: Duration) -> Vec<xrt_imu_sample> {
-        let q = self.imu_queue.lock().unwrap();
-        let (mut q, _) = self.imu_queued.wait_timeout_while(q, timeout, |q| q.is_empty()).unwrap();
-        q.drain(..).collect()
     }
 
     pub fn queue_haptic_frame(&self, haptic: ControllerHapticFrame) {
@@ -85,7 +66,13 @@ impl Tracking {
     pub fn slam_pose(&self, at_ns: i64) -> Option<xrt_space_relation> {
         let mut relation = self.slam_imu_pose(at_ns)?;
         let imu_pose = relation.pose;
-        unsafe { math_pose_transform(&imu_pose, &PIMAX_DEVICE_CONFIG.display_in_imu(), &mut relation.pose) };
+        unsafe {
+            math_pose_transform(
+                &imu_pose,
+                &PIMAX_DEVICE_CONFIG.display_in_imu(),
+                &mut relation.pose,
+            )
+        };
         Some(relation)
     }
 
@@ -107,7 +94,9 @@ impl Tracking {
     pub fn slam_imu_covariance(&self, at_ns: i64) -> Option<xrt_pose_covariance> {
         let basalt = self.slam.get()?.get_pose_covariance(at_ns)?;
         let mut covariance = xrt_pose_covariance { m: [0.0; 36] };
-        unsafe { math_pose_covariance_transform_parent(&BASALT_TO_MONADO_WORLD, &basalt, &mut covariance) };
+        unsafe {
+            math_pose_covariance_transform_parent(&BASALT_TO_MONADO_WORLD, &basalt, &mut covariance)
+        };
         Some(covariance)
     }
 }
@@ -116,8 +105,17 @@ impl Tracking {
 /// body frame is already y-up, -z-forward (see `calibration::to_headset_frame_vec`), so no
 /// further per-device turn is needed.
 const BASALT_TO_MONADO_WORLD: xrt_pose = xrt_pose {
-    orientation: xrt_quat { x: -FRAC_1_SQRT_2, y: 0., z: 0., w: FRAC_1_SQRT_2 },
-    position: xrt_vec3 { x: 0., y: 0., z: 0. },
+    orientation: xrt_quat {
+        x: -FRAC_1_SQRT_2,
+        y: 0.,
+        z: 0.,
+        w: FRAC_1_SQRT_2,
+    },
+    position: xrt_vec3 {
+        x: 0.,
+        y: 0.,
+        z: 0.,
+    },
 };
 
 fn world_from_basalt(pose: xrt_pose) -> xrt_pose {

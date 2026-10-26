@@ -53,8 +53,8 @@ fn open_interfaces(
     let cmd = open_hid(xp, main_mcu, IFACE_COMMAND)?;
     Some(Interfaces {
         cmd: CommandDevice::new(cmd),
-        imu_1khz: HmdStatusStream::new(imu_hmd),
-        imu_500hz: imu_controller.map(ControllerStatusStream::new),
+        hmd_status_stream: HmdStatusStream::new(imu_hmd),
+        controller_status_stream: imu_controller.map(ControllerStatusStream::new),
         mcu_log: mcu_log.map(LogStream::new),
         panel_log: panel_log.map(LogStream::new),
     })

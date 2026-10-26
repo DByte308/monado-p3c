@@ -24,10 +24,7 @@ pub struct PimaxHmd {
     hmd_parts: Box<xrt_hmd_parts>,
     inputs: Box<[xrt_input; 1]>,
     tracking_origin: Box<xrt_tracking_origin>,
-
     cant: f32,
-    /// The mesh is sampled once, at creation; only the view poses follow the live IPD.
-    mesh_ipd_meters: f32,
 
     tracking: Arc<Tracking>,
     cameras: Option<Cameras>,
@@ -53,7 +50,6 @@ pub fn create(
         cant: PIMAX_DEVICE_CONFIG.render.eyes[0]
             .fov_fix_degree
             .to_radians(),
-        mesh_ipd_meters: views::DEFAULT_IPD_METERS,
         tracking: tracking.clone(),
         cameras: None,
         stop: stop.clone(),
@@ -75,6 +71,12 @@ pub fn create(
     }));
     let doc = file_calibration.or_else(|| startup::wait_for_calibration(&events_rx, deadline));
 
+    if !startup::wait_for_display(&events_rx, deadline) {
+        eprintln!(
+            "[pimax] timed out after {DISPLAY_READY_TIMEOUT:?} waiting for the display to come up, continuing anyway"
+        );
+    }
+
     let mut slam_up = false;
     if startup::slam_wanted() {
         match doc.as_ref().and_then(startup::start_slam) {
@@ -89,24 +91,10 @@ pub fn create(
         startup::start_controllers(me.base.tracking_origin, &tracking, doc, serial)
     });
     me.set_tracking_capabilities(slam_up);
-
-    if !startup::wait_for_display(&events_rx, deadline) {
-        eprintln!(
-            "[pimax] timed out after {DISPLAY_READY_TIMEOUT:?} waiting for the display to come up, continuing anyway"
-        );
-    }
-
-    // The status thread has been reading reports since the device was opened, so the IPD
-    // the mesh is baked at is the real one unless nothing was ever read.
-    me.mesh_ipd_meters = tracking.ipd_meters().unwrap_or(views::DEFAULT_IPD_METERS);
-    eprintln!("[pimax] IPD {:.2} mm", me.mesh_ipd_meters * 1000.);
     unsafe { views::setup_views(&mut me) };
 
     if slam_up || tracking.constellation.get().is_some() {
         me.cameras = cameras.and_then(|c| startup::start_cameras(c, &tracking, doc.as_ref()));
-        if let Some(cameras) = &me.cameras {
-            me.imu_thread = startup::spawn_imu_thread(cameras, &tracking, &stop);
-        }
     }
 
     (Box::into_raw(me) as *mut xrt_device, controllers)

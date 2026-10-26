@@ -5,10 +5,7 @@ use crate::device::hmd::distortion::{
 use crate::xrt::*;
 
 const DISPLAY_REFRESH_HZ: u64 = 90;
-/// The built-in mesh was recorded at this value.
-pub const DEFAULT_IPD_METERS: f32 = 0.063;
 
-/// By hand like the P2-series driver, not through `u_device_setup_split_side_by_side`.
 pub unsafe fn setup_views(me: &mut PimaxHmd) {
     let PimaxDeviceConfigDisplay {
         native_width,
@@ -62,7 +59,9 @@ pub unsafe extern "C" fn pimax_get_view_poses(
     out_poses: *mut xrt_pose,
 ) -> xrt_result_t {
     let me = unsafe { &*(xdev as *mut PimaxHmd) };
-    let ipd = me.tracking.ipd_meters().unwrap_or(me.mesh_ipd_meters);
+    let Some(ipd) = me.tracking.ipd_meters() else {
+        return xrt_result::XRT_ERROR_DEVICE_CREATION_FAILED
+    };
     let eye_relation = xrt_vec3 {
         x: ipd,
         ..unsafe { *default_eye_relation }

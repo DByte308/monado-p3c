@@ -21,8 +21,6 @@ const SLAM_ENV: &str = "PIMAX_SLAM";
 // TODO: Should probably be based on serial to distinguish multiple pimax headsets
 const SLAM_CALIBRATION_FILE: &str = "slam_calibration.xml";
 
-const FIRST_SLAM_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
-
 pub fn slam_wanted() -> bool {
     env_flag(SLAM_ENV, true)
 }
@@ -127,19 +125,4 @@ pub fn start_controllers(
 pub fn start_cameras(mut cameras: Cameras, tracking: &Arc<Tracking>, doc: Option<&SlamCalibration>) -> Option<Cameras> {
     let offset_ns = doc.map_or(0, calibration::camera_time_offset_ns);
     cameras.start(tracking.clone(), offset_ns).then_some(cameras)
-}
-
-/// Basalt drains its IMU queue only once images flow, and a push into a full one blocks.
-pub fn spawn_imu_thread(
-    cameras: &Cameras,
-    tracking: &Arc<Tracking>,
-    stop: &Arc<AtomicBool>,
-) -> Option<JoinHandle<()>> {
-    tracking.slam.get()?;
-    if !cameras.wait_for_slam_frames(FIRST_SLAM_FRAME_TIMEOUT) {
-        eprintln!("[pimax] no SLAM frames after {FIRST_SLAM_FRAME_TIMEOUT:?}, not feeding it the IMU");
-        return None;
-    }
-    let (tracking, stop) = (tracking.clone(), stop.clone());
-    Some(thread::spawn(move || camera::run_imu_thread(tracking, stop)))
 }

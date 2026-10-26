@@ -16,8 +16,8 @@ pub const LOG_ENV: &str = "PIMAX_LOG";
 
 pub struct Interfaces {
     pub cmd: CommandDevice,
-    pub imu_1khz: HmdStatusStream,
-    pub imu_500hz: Option<ControllerStatusStream>,
+    pub hmd_status_stream: HmdStatusStream,
+    pub controller_status_stream: Option<ControllerStatusStream>,
     pub mcu_log: Option<LogStream>,
     pub panel_log: Option<LogStream>,
 }

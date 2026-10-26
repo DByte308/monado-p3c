@@ -1,7 +1,4 @@
 mod exposure;
-mod imu_relay;
-
-pub use imu_relay::run_imu_thread;
 
 use crate::device::frame::{FrameRef, Graph};
 use crate::device::tracking::Tracking;
@@ -139,7 +136,6 @@ impl CameraSource {
         };
         let Some(timestamp_ns) = self.host_timestamp_ns(&header) else { return };
         let Some(band) = FrameRef::band(captured, &header, timestamp_ns) else { return };
-        eprintln!("Captured frame: {header:?}");
         if header.kind == Kind::Ir {
             self.on_ir_frame(&header, &band);
         } else {

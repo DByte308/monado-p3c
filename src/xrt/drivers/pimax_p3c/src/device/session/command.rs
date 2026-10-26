@@ -1,5 +1,5 @@
 use crate::device::tracking::Tracking;
-use pimax_protocol::Error;
+use pimax_protocol::{Error, ImuFormat};
 use pimax_protocol::calibration::read_slam_calibration_xml;
 use pimax_protocol::cmd::pc_heartbeat::CmdPcHeartbeat;
 use pimax_protocol::command::CommandDevice;
@@ -10,6 +10,7 @@ use pimax_protocol::device::PimaxSubDevice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use pimax_protocol::cmd::read_imu_config::{CmdReadImuConfig, ImuConfig};
 use pimax_protocol::cmd::set_camera_settings::CmdSetCameraSettings;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(200);
@@ -72,6 +73,13 @@ impl CommandSession {
                 eprintln!("[pimax] could not read the SLAM calibration: {e}");
             })
             .ok()
+    }
+
+    pub(super) fn read_imu_config(&mut self) -> Option<(ImuFormat, ImuFormat, ImuFormat)> {
+        let hmd = self.cmd.query(&CmdReadImuConfig(PimaxSubDevice::Hmd)).ok()?;
+        let controller_left = self.cmd.query(&CmdReadImuConfig(PimaxSubDevice::ControllerLeft)).ok()?;
+        let controller_right = self.cmd.query(&CmdReadImuConfig(PimaxSubDevice::ControllerRight)).ok()?;
+        Some((hmd.into(), controller_left.into(), controller_right.into()))
     }
 
     pub(super) fn run(&mut self) -> Result<(), Error> {
