@@ -108,7 +108,8 @@ unsafe extern "C" fn set_output(
     if output != xrt_output_name::XRT_OUTPUT_NAME_TOUCH_HAPTIC {
         return xrt_result::XRT_ERROR_OUTPUT_UNSUPPORTED;
     }
-    let value = unsafe { *value };
+    // IPC messages are packed, so the value may not be aligned.
+    let value = unsafe { value.read_unaligned() };
     if value.type_ != xrt_output_value_type::XRT_OUTPUT_VALUE_TYPE_VIBRATION {
         return xrt_result::XRT_ERROR_OUTPUT_REQUEST_FAILURE;
     }
