@@ -30,7 +30,6 @@ pub struct PimaxHmd {
     cameras: Option<Cameras>,
     stop: Arc<AtomicBool>,
     usb_thread: Option<JoinHandle<()>>,
-    imu_thread: Option<JoinHandle<()>>,
 }
 
 pub fn create(
@@ -54,7 +53,6 @@ pub fn create(
         cameras: None,
         stop: stop.clone(),
         usb_thread: None,
-        imu_thread: None,
     });
     me.describe(serial);
 
@@ -164,13 +162,8 @@ unsafe extern "C" fn pimax_destroy(xdev: *mut xrt_device) {
     let mut me = unsafe { Box::from_raw(xdev as *mut PimaxHmd) };
     drop(me.cameras.take());
     me.stop.store(true, Ordering::Relaxed);
-    join(me.imu_thread.take());
-    join(me.usb_thread.take());
-    drop(me);
-}
-
-fn join(handle: Option<JoinHandle<()>>) {
-    if let Some(handle) = handle {
-        let _ = handle.join();
+    if let Some(usb_thread) = me.usb_thread.take() {
+        let _ = usb_thread.join();
     }
+    drop(me);
 }

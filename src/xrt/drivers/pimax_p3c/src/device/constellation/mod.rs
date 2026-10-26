@@ -6,7 +6,6 @@ pub use blobs::BLOB_DUMP_ENV;
 
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
-use crate::util::env_flag;
 use crate::xrt::*;
 use blobs::BlobTee;
 use led_model::LedModel;

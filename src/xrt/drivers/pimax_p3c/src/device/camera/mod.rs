@@ -4,14 +4,12 @@ use crate::device::frame::FrameRef;
 use crate::device::tracking::Tracking;
 use crate::util::{env_flag, now_ns};
 use crate::xrt::*;
-use exposure::{IrAutoExposure, VisualAutoExposure, ready};
+use exposure::{IrAutoExposure, VisualAutoExposure};
 use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::time::Duration;
 
 /// About twice a second: how often the USB thread forwards settings, so the previous change
 /// has landed before the next is judged.
@@ -20,7 +18,6 @@ const IR_AUTO_EXPOSURE_EVERY: u64 = 15;
 pub struct Cameras {
     xfs: *mut xrt_fs,
     source: Option<Box<CameraSource>>,
-    first_slam_frame: Option<Receiver<()>>,
 }
 
 impl Cameras {
@@ -30,7 +27,7 @@ impl Cameras {
         if finder.xfs.is_null() {
             return None;
         }
-        Some(Self { xfs: finder.xfs, source: None, first_slam_frame: None })
+        Some(Self { xfs: finder.xfs, source: None })
     }
 
     pub fn start(&mut self, tracking: Arc<Tracking>, offset_ns: i64) -> bool {
@@ -42,17 +39,12 @@ impl Cameras {
             visual_sinks.len(),
             ir_sinks.len()
         );
-        let (first_slam_frame_tx, first_slam_frame) = mpsc::sync_channel(1);
-        self.first_slam_frame = Some(first_slam_frame);
         let source = self.source.insert(Box::new(CameraSource {
             base: xrt_frame_sink { push_frame: Some(receive_frame) },
             tracking,
             visual_sinks,
             ir_sinks,
             offset_ns,
-            first_slam_frame: Some(first_slam_frame_tx),
-            visual_ready: false,
-            ir_ready: false,
             ir_frames: 0,
             visual_exposure: VisualAutoExposure::new(log),
             ir_exposure: IrAutoExposure::new(log),
@@ -66,10 +58,6 @@ impl Cameras {
             return false;
         }
         true
-    }
-
-    pub fn wait_for_slam_frames(&self, timeout: Duration) -> bool {
-        self.first_slam_frame.as_ref().is_some_and(|rx| rx.recv_timeout(timeout).is_ok())
     }
 }
 
@@ -109,11 +97,6 @@ struct CameraSource {
     visual_sinks: Vec<*mut xrt_frame_sink>,
     ir_sinks: Vec<*mut xrt_frame_sink>,
     offset_ns: i64,
-    first_slam_frame: Option<SyncSender<()>>,
-    /// The hub streams while its cameras are still being configured; nothing before the first
-    /// frame showing the requested settings is fit for a tracker to initialise on.
-    visual_ready: bool,
-    ir_ready: bool,
     ir_frames: u64,
     visual_exposure: VisualAutoExposure,
     ir_exposure: IrAutoExposure,
@@ -146,12 +129,6 @@ impl CameraSource {
     }
 
     fn on_ir_frame(&mut self, header: &FrameHeader, band: &FrameRef) {
-        let (exposure, gain) = self.tracking.camera_settings.ir();
-        // self.ir_ready |= ready(header, exposure, gain);
-        // eprintln!("[pimax/camera] IR: {:?}, ready: {}", header, self.ir_ready);
-        // if !self.ir_ready {
-        //     return;
-        // }
         self.ir_frames += 1;
         if self.ir_frames % IR_AUTO_EXPOSURE_EVERY == 0 {
             self.ir_exposure.update(&self.tracking, header, band);
@@ -160,18 +137,8 @@ impl CameraSource {
     }
 
     fn on_visual_frame(&mut self, header: &FrameHeader, band: &FrameRef) {
-        let (exposure, gain) = self.tracking.camera_settings.visual();
-        // self.visual_ready |= ready(header, exposure, gain);
-        // eprintln!("[pimax/camera] Visual: {:?}, ready: {}", header, self.visual_ready);
-        // if self.visual_sinks.is_empty() || !self.visual_ready {
-        //     return;
-        // }
         self.visual_exposure.update(&self.tracking, header, &band.cams(0, self.visual_sinks.len()));
         push_cams(band, &self.visual_sinks);
-        if let Some(first_slam_frame) = self.first_slam_frame.take() {
-            eprintln!("[pimax] first SLAM frame set pushed (exposure {} us)", header.exposure_us[0]);
-            let _ = first_slam_frame.send(());
-        }
     }
 }
 

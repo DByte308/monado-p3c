@@ -1,5 +1,5 @@
 use crate::config::{get_config_file, write_config_file};
-use crate::device::camera::{self, Cameras};
+use crate::device::camera::Cameras;
 use crate::device::constellation::led_model::{self, LedModel};
 use crate::device::constellation::{BLOB_DUMP_ENV, Constellation, Hand};
 use crate::device::controller::PimaxController;

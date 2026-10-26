@@ -10,8 +10,7 @@ use pimax_protocol::device::PimaxSubDevice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use pimax_protocol::cmd::read_imu_config::{CmdReadImuConfig, ImuConfig};
-use pimax_protocol::cmd::set_camera_settings::CmdSetCameraSettings;
+use pimax_protocol::cmd::read_imu_config::CmdReadImuConfig;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(200);
 /// Bounds how late a heartbeat or a `stop` can be noticed.
@@ -22,7 +21,6 @@ pub(super) struct CommandSession {
     pub(super) tracking: Arc<Tracking>,
     pub(super) required_rate: u8,
     last_beat: Instant,
-    pub(super) camera_settings_sent: Option<CmdSetCameraSettings>,
     pub(super) camera_settings_checked: Instant,
     /// Must be checked everywhere this thread would otherwise wait, so `destroy` never blocks
     /// for the length of a bring-up settle.
@@ -36,7 +34,6 @@ impl CommandSession {
             tracking,
             required_rate: 0,
             last_beat: Instant::now(),
-            camera_settings_sent: None,
             camera_settings_checked: Instant::now(),
             stop,
         }

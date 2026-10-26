@@ -28,7 +28,6 @@ impl CommandSession {
         self.cmd.query(&CmdVideoCtrl::Start)?;
 
         self.required_rate = rate_hz;
-        self.camera_settings_sent = None;
         Ok(())
     }
 
@@ -38,30 +37,17 @@ impl CommandSession {
         }
         self.camera_settings_checked = Instant::now();
         let settings = self.tracking.camera_settings.to_cmd();
-        // if let Some(prev_settings) = &self.camera_settings_sent
-        //     && *prev_settings == settings
-        // {
-        //     return Ok(());
-        // }
         match self.cmd.query(&settings) {
-            Ok(payload) => {
-                eprintln!(
-                    "[pimax] camera settings: visual {} us gain {}, IR {} us gain {}, result = {}",
-                    settings.exposure_visual_us,
-                    settings.analog_gain_visual,
-                    settings.exposure_ir_us,
-                    settings.analog_gain_ir,
-                    payload.first().unwrap_or(&0u8)
-                );
-                self.camera_settings_sent = Some(settings);
-            }
+            Ok(payload) => eprintln!(
+                "[pimax] camera settings: visual {} us gain {}, IR {} us gain {}, result = {}",
+                settings.exposure_visual_us,
+                settings.analog_gain_visual,
+                settings.exposure_ir_us,
+                settings.analog_gain_ir,
+                payload.first().unwrap_or(&0u8)
+            ),
             Err(e) => eprintln!("[pimax] camera settings failed: {e}"),
         }
         Ok(())
-    }
-
-    pub(super) fn apply_camera_settings_now(&mut self) -> Result<(), Error> {
-        self.camera_settings_checked = Instant::now() - CAMERA_SETTINGS_INTERVAL;
-        self.apply_camera_settings()
     }
 }
