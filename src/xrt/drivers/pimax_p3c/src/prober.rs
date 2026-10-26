@@ -28,9 +28,9 @@ fn find_display_mcu(
 ) -> Option<*mut xrt_prober_device> {
     let device = match unsafe { (*main_mcu).product_id } as u32 {
         xrt::PIMAX_HID_PID_P3C10 => pimax_device::P3C10,
-        xrt::PIMAX_HID_PID_P3C9 => pimax_device::P3C10,
-        xrt::PIMAX_HID_PID_K10 => pimax_device::P3C10,
-        xrt::PIMAX_HID_PID_K11 => pimax_device::P3C10,
+        xrt::PIMAX_HID_PID_P3C9 => pimax_device::P3C9,
+        xrt::PIMAX_HID_PID_K10 => pimax_device::K10,
+        xrt::PIMAX_HID_PID_K11 => pimax_device::K11,
         _ => return None
     };
 
