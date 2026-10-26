@@ -1,5 +1,4 @@
 use super::Slot;
-use crate::device::math::{pose_transform, quat_rotate_vec3, vec3_cross};
 use crate::util::now_ns;
 use crate::xrt::*;
 
@@ -41,16 +40,14 @@ impl Slot {
         Some(relation)
     }
 
-    /// The LED frame's origin is offset from the IMU, so it also moves with the angular
-    /// velocity.
     fn imu_to_device(&self, imu: &xrt_space_relation) -> xrt_space_relation {
-        let mut out = *imu;
-        out.pose = pose_transform(&imu.pose, &self.t_imu_device);
-        let arm = quat_rotate_vec3(&imu.pose.orientation, &self.t_imu_device.position);
-        let swing = vec3_cross(&imu.angular_velocity, &arm);
-        out.linear_velocity.x += swing.x;
-        out.linear_velocity.y += swing.y;
-        out.linear_velocity.z += swing.z;
+        let mut chain = xrt_relation_chain::default();
+        let mut out = xrt_space_relation::default();
+        unsafe {
+            m_relation_chain_push_pose(&mut chain, &self.t_imu_device);
+            m_relation_chain_push_relation(&mut chain, imu);
+            m_relation_chain_resolve(&chain, &mut out);
+        }
         out
     }
 }

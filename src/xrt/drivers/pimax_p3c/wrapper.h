@@ -12,6 +12,7 @@
 #include "util/u_var.h"
 #include "math/m_predict.h"
 #include "math/m_api.h"
+#include "math/m_space.h"
 #include "math/m_clock_tracking.h"
 #include "os/os_time.h"
 #include "os/os_hid.h"

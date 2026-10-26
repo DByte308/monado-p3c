@@ -78,8 +78,6 @@ impl Slot {
     }
 }
 
-/// The tracker's fusion assumes the IMU sits at the model's origin, so its poses come back
-/// for the IMU frame, not the LED frame.
 fn model_to_imu_frame(model: &mut LedModel) {
     for led in &mut model.leds {
         led.position = pose_transform_point(&model.imu_to_device, &led.position);

@@ -131,6 +131,7 @@ fn main() {
         .allowlist_function("m_predict_.*")
         .allowlist_function("m_clock_windowed_skew_tracker_.*")
         .allowlist_function("math_.*")
+        .allowlist_function("m_relation_chain_.*")
         .allowlist_function("os_monotonic_get_ns")
         .allowlist_function("os_hid_(read|write|destroy)")
         .allowlist_function("steamvr_lh_create_devices")
