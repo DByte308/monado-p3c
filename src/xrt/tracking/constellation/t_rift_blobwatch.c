@@ -60,6 +60,10 @@ struct blob
 	float vx;
 	float vy;
 
+	// The part of the motion vector the camera's own rotation doesn't explain, the same as vx/vy for a static camera
+	float object_vx;
+	float object_vy;
+
 	// The greysum of the blob, over it's whole area
 	uint32_t greysum;
 
@@ -90,6 +94,10 @@ struct blobservation
 	uint32_t dropped_dark_blobs;
 
 	timepoint_ns timestamp_ns;
+
+	//! The camera's orientation in the world at @ref timestamp_ns, for a camera with an origin that could say.
+	bool has_Qxr_world_cam;
+	struct xrt_quat Qxr_world_cam;
 };
 
 /*
@@ -567,6 +575,8 @@ store_blob(struct t_rift_blobwatch *bw, struct blobservation *ob, uint32_t count
 	}
 	b->vx = 0;
 	b->vy = 0;
+	b->object_vx = 0;
+	b->object_vy = 0;
 
 	b->left = bounds.left;
 	b->top = bounds.top;
@@ -860,12 +870,82 @@ find_free_track(uint8_t *tracked)
 	return -1;
 }
 
+/*
+ * Where each blob in @p last_ob would land in @p ob if it held still in the world, given how the camera turned
+ * between the two. Translation is ignored: at arm's length a centimetre of head motion moves a blob a few pixels,
+ * where a fast head turn moves it tens.
+ */
 static void
-copy_matching_blob(struct blob *to, struct blob *from)
+predict_camera_rotation(struct t_rift_blobwatch *bw,
+                        const struct blobservation *last_ob,
+                        const struct blobservation *ob,
+                        float *out_x,
+                        float *out_y)
+{
+	for (uint32_t j = 0; j < last_ob->num_blobs; j++) {
+		out_x[j] = last_ob->blobs[j].x;
+		out_y[j] = last_ob->blobs[j].y;
+	}
+
+	if (!last_ob->has_Qxr_world_cam || !ob->has_Qxr_world_cam) {
+		return;
+	}
+
+	struct xrt_quat Qxr_cam_world;
+	math_quat_invert(&ob->Qxr_world_cam, &Qxr_cam_world);
+	struct xrt_pose Txr_cam_last_cam = XRT_POSE_IDENTITY;
+	math_quat_rotate(&Qxr_cam_world, &last_ob->Qxr_world_cam, &Txr_cam_last_cam.orientation);
+	struct xrt_pose Tcv_cam_last_cam;
+	math_pose_convert_from_opencv(&Txr_cam_last_cam, &Tcv_cam_last_cam);
+
+	for (uint32_t j = 0; j < last_ob->num_blobs; j++) {
+		struct xrt_vec3 ray;
+		if (!t_camera_models_unproject(&bw->camera_model_params, last_ob->blobs[j].x, last_ob->blobs[j].y,
+		                               &ray.x, &ray.y, &ray.z)) {
+			continue;
+		}
+
+		struct xrt_vec3 rotated;
+		math_quat_rotate_vec3(&Tcv_cam_last_cam.orientation, &ray, &rotated);
+
+		float x, y;
+		if (rotated.z > 0.0f &&
+		    t_camera_models_project(&bw->camera_model_params, rotated.x, rotated.y, rotated.z, &x, &y)) {
+			out_x[j] = x;
+			out_y[j] = y;
+		}
+	}
+}
+
+static void
+update_camera_orientation(struct t_rift_blobwatch *bw, struct blobservation *ob)
+{
+	ob->has_Qxr_world_cam = false;
+
+	if (bw->params.camera_origin == NULL) {
+		return;
+	}
+
+	struct xrt_space_relation relation;
+	t_constellation_tracker_tracking_source_get_tracked_pose(bw->params.camera_origin, ob->timestamp_ns,
+	                                                         &relation);
+	if ((relation.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) == 0) {
+		return;
+	}
+
+	math_quat_rotate(&relation.pose.orientation, &bw->params.camera_pose_in_origin.orientation,
+	                 &ob->Qxr_world_cam);
+	ob->has_Qxr_world_cam = true;
+}
+
+static void
+copy_matching_blob(struct blob *to, struct blob *from, float from_rotated_x, float from_rotated_y)
 {
 	to->blob_id = from->blob_id;
 	to->vx = to->x - from->x;
 	to->vy = to->y - from->y;
+	to->object_vx = to->x - from_rotated_x;
+	to->object_vy = to->y - from_rotated_y;
 	to->id_age = from->id_age;
 	to->led_id = from->led_id;
 	to->age = from->age + 1;
@@ -895,6 +975,7 @@ blobwatch_process(struct t_rift_blobwatch *bw, struct xrt_frame *frame, struct b
 	assert(ob != NULL);
 
 	process_frame(bw, ob, frame);
+	update_camera_orientation(bw, ob);
 
 	// Return observed blobs
 	if (output) {
@@ -912,6 +993,10 @@ blobwatch_process(struct t_rift_blobwatch *bw, struct xrt_frame *frame, struct b
 
 	struct blobservation *last_ob = bw->last_observation;
 	os_mutex_unlock(&bw->mutex);
+
+	float rotated_x[XRT_CONSTELLATION_MAX_BLOBS_PER_FRAME];
+	float rotated_y[XRT_CONSTELLATION_MAX_BLOBS_PER_FRAME];
+	predict_camera_rotation(bw, last_ob, ob, rotated_x, rotated_y);
 
 	int64_t closest_ob[XRT_CONSTELLATION_MAX_BLOBS_PER_FRAME];      // index of last_ob that is closest to each ob
 	int64_t closest_last_ob[XRT_CONSTELLATION_MAX_BLOBS_PER_FRAME]; // index of ob that is closest to each last_ob
@@ -945,8 +1030,8 @@ blobwatch_process(struct t_rift_blobwatch *bw, struct xrt_frame *frame, struct b
 				float x, y, dx, dy, distsq;
 
 				// Estimate b1's next position
-				x = b1->x + b1->vx;
-				y = b1->y + b1->vy;
+				x = rotated_x[j] + b1->object_vx;
+				y = rotated_y[j] + b1->object_vy;
 
 				// Absolute distance
 				dx = fabsf(x - b2->x);
@@ -1007,7 +1092,7 @@ blobwatch_process(struct t_rift_blobwatch *bw, struct xrt_frame *frame, struct b
 			b2->track_index = b1->track_index;
 			ob->tracked[b2->track_index] = i + 1;
 		}
-		copy_matching_blob(b2, b1);
+		copy_matching_blob(b2, b1, rotated_x[closest_ob[i]], rotated_y[closest_ob[i]]);
 	}
 
 	// Clear the tracking array where blobs have gone missing.

@@ -53,6 +53,14 @@ struct t_rift_blobwatch_params
 	 * The camera calibration of the camera this refers to.
 	 */
 	struct t_camera_calibration camera_calibration;
+	/*!
+	 * Optional, may be NULL. What the camera is attached to, for a camera that moves. Blobs are then carried
+	 * between frames through the camera's rotation, so turning the camera doesn't throw them past
+	 * @ref max_match_dist and lose their LED labels.
+	 */
+	struct t_constellation_tracker_tracking_source *camera_origin;
+	//! The camera's pose in @ref camera_origin, only used along with it.
+	struct xrt_pose camera_pose_in_origin;
 };
 
 /*!
