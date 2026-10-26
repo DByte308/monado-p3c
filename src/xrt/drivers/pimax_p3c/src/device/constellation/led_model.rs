@@ -94,11 +94,11 @@ impl LedModel {
             .and_then(|json| Self::from_json(&json));
         match parsed {
             Ok(model) => {
-                eprintln!("[pimax] {env}={path:?}: {} LEDs", model.leds.len());
+                info!("{env}={path:?}: {} LEDs", model.leds.len());
                 Some(model)
             }
             Err(e) => {
-                eprintln!("[pimax] {env}={path:?}: {e}; no controller on that side");
+                warn!("{env}={path:?}: {e}; no controller on that side");
                 None
             }
         }

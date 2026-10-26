@@ -21,7 +21,7 @@ fn probe_serial(cmd: &CommandDevice) -> Option<String> {
 
 pub(crate) fn create_devices(xp: *mut xrt_prober, interfaces: Interfaces) -> Vec<*mut xrt_device> {
     let Some(serial) = probe_serial(&interfaces.cmd) else {
-        eprintln!("[pimax] could not read the serial number");
+        error!("could not read the serial number");
         return Vec::new();
     };
     let (hmd, controllers) = hmd::create(xp, &serial, interfaces);

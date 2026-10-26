@@ -35,7 +35,7 @@ impl Slam {
                     Some(files)
                 }
                 Err(e) => {
-                    eprintln!("[pimax] could not write Basalt's config, running it on its defaults: {e}");
+                    warn!("could not write Basalt's config, running it on its defaults: {e}");
                     None
                 }
             }
@@ -49,18 +49,18 @@ impl Slam {
             unsafe { t_slam_create(graph, &mut config, &mut tracker, &mut sinks) };
         drop(config_files);
         if created != 0 || tracker.is_null() || sinks.is_null() {
-            eprintln!("[pimax] t_slam_create failed ({created}); is libbasalt.so installed?");
+            error!("t_slam_create failed ({created}); is libbasalt.so installed?");
             return None;
         }
         let started = unsafe { t_slam_start(tracker) };
         if started != 0 {
-            eprintln!("[pimax] t_slam_start failed ({started})");
+            error!("t_slam_start failed ({started})");
             return None;
         }
 
         let sink_cams = unsafe { (*sinks).cam_count } as usize;
         if sink_cams < cam_count {
-            eprintln!("[pimax] tracker exposes {sink_cams} camera sinks, wanted {cam_count}");
+            warn!("tracker exposes {sink_cams} camera sinks, wanted {cam_count}");
         }
 
         Some(Self {

@@ -20,8 +20,8 @@ impl CommandSession {
         self.cmd
             .query(&CmdVideoCtrl::SetWorkMode(GpuType::Nvidia))?;
         match self.cmd.query(&CmdGetVideoCtrlInfo) {
-            Ok(payload) => eprintln!("[pimax] GetVideoCtrlInfo -> {payload:02X?}"),
-            Err(e) => eprintln!("[pimax] GetVideoCtrlInfo: {e}"),
+            Ok(payload) => debug!("GetVideoCtrlInfo -> {payload:02X?}"),
+            Err(e) => warn!("GetVideoCtrlInfo: {e}"),
         }
         sleep(Duration::from_secs(6));
         self.cmd.query(&CmdVideoCtrl::SetRate(rate_hz))?;
@@ -38,15 +38,15 @@ impl CommandSession {
         self.camera_settings_checked = Instant::now();
         let settings = self.tracking.camera_settings.to_cmd();
         match self.cmd.query(&settings) {
-            Ok(payload) => eprintln!(
-                "[pimax] camera settings: visual {} us gain {}, IR {} us gain {}, result = {}",
+            Ok(payload) => debug!(
+                "camera settings: visual {} us gain {}, IR {} us gain {}, result = {}",
                 settings.exposure_visual_us,
                 settings.analog_gain_visual,
                 settings.exposure_ir_us,
                 settings.analog_gain_ir,
                 payload.first().unwrap_or(&0u8)
             ),
-            Err(e) => eprintln!("[pimax] camera settings failed: {e}"),
+            Err(e) => warn!("camera settings failed: {e}"),
         }
         Ok(())
     }

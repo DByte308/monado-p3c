@@ -67,7 +67,7 @@ impl CommandSession {
     pub(super) fn read_calibration(&mut self) -> Option<String> {
         read_slam_calibration_xml(&self.cmd)
             .inspect_err(|e| {
-                eprintln!("[pimax] could not read the SLAM calibration: {e}");
+                warn!("could not read the SLAM calibration: {e}");
             })
             .ok()
     }

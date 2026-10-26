@@ -23,11 +23,11 @@ pub fn open_dump() -> Option<DumpFile> {
         Ok(file) => {
             let mut w = BufWriter::new(file);
             let _ = writeln!(w, "timestamp_ns,cam,blob_id,x,y,w,h,brightness");
-            eprintln!("[pimax] dumping blobs to {path}");
+            info!("dumping blobs to {path}");
             Some(Arc::new(Mutex::new(w)))
         }
         Err(e) => {
-            eprintln!("[pimax] {BLOB_DUMP_ENV}={path}: {e}");
+            error!("{BLOB_DUMP_ENV}={path}: {e}");
             None
         }
     }
@@ -54,12 +54,12 @@ pub fn create_blobwatch(
     let mut blobwatch: *mut t_blobwatch = ptr::null_mut();
     let ret = unsafe { t_rift_blobwatch_create(&params, xfctx, blob_sink, &mut frame_sink, &mut blobwatch) };
     if ret != 0 || frame_sink.is_null() {
-        eprintln!("[pimax] t_rift_blobwatch_create failed for camera {cam} ({ret})");
+        error!("t_rift_blobwatch_create failed for camera {cam} ({ret})");
         return ptr::null_mut();
     }
     let mut queued: *mut xrt_frame_sink = ptr::null_mut();
     if !unsafe { u_sink_simple_queue_create(xfctx, frame_sink, &mut queued) } || queued.is_null() {
-        eprintln!("[pimax] no queue for camera {cam}'s blobwatch; pushing straight into it");
+        warn!("no queue for camera {cam}'s blobwatch; pushing straight into it");
         return frame_sink;
     }
     queued

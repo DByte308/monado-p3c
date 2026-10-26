@@ -52,11 +52,11 @@ impl Slot {
         };
         let ret = unsafe { t_constellation_tracker_add_device(tracker, &mut params, &mut slot.base, &mut slot.id) };
         if ret != 0 {
-            eprintln!("[pimax] t_constellation_tracker_add_device({hand:?}) failed ({ret})");
+            error!("t_constellation_tracker_add_device({hand:?}) failed ({ret})");
             return None;
         }
         slot.imu_sink.store(params.imu_sink, Ordering::Release);
-        eprintln!("[pimax] {hand:?} controller added to the constellation tracker as device {}", slot.id);
+        info!("{hand:?} controller added to the constellation tracker as device {}", slot.id);
         Some(slot)
     }
 

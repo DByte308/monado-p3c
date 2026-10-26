@@ -33,7 +33,7 @@ pub fn run_usb_thread(
     let log_thread = LogSession::new(mcu_log, panel_log, stop.clone()).map(|mut logs| {
         thread::spawn(move || {
             if let Err(e) = logs.run() {
-                eprintln!("[pimax] log streams dropped: {e}");
+                warn!("log streams dropped: {e}");
             }
         })
     });
@@ -43,10 +43,10 @@ pub fn run_usb_thread(
         let _ = events.send(Event::Calibration(session.read_calibration()));
     }
     if let Err(e) = session.start_video(video::refresh_hz()) {
-        eprintln!("[pimax] video bring-up failed: {e}");
+        error!("video bring-up failed: {e}");
     }
     if let Err(e) = session.activate_eye_tracker() {
-        eprintln!("[pimax] eye tracking enable failed {e}")
+        warn!("eye tracking enable failed {e}")
     }
     let (hmd, controller_left, controller_right) = session.read_imu_config()
         .unwrap_or((HMD_FORMAT, CONTROLLER_FORMAT, CONTROLLER_FORMAT));
@@ -61,14 +61,14 @@ pub fn run_usb_thread(
             let mut status =
                 StatusSession::new(hmd_status_stream, controller_status_stream, tracking, stop);
             if let Err(e) = status.run() {
-                eprintln!("[pimax] status streams dropped, restart Monado to reconnect: {e}");
+                error!("status streams dropped, restart Monado to reconnect: {e}");
             }
         }
     });
 
     let _ = events.send(Event::DisplayReady);
     if let Err(e) = session.run() {
-        eprintln!("[pimax] device dropped, restart Monado to reconnect: {e}");
+        error!("device dropped, restart Monado to reconnect: {e}");
     }
     let _ = status_thread.join();
     if let Some(log_thread) = log_thread {

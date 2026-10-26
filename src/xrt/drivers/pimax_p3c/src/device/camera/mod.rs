@@ -2,7 +2,7 @@ mod exposure;
 
 use crate::device::frame::FrameRef;
 use crate::device::tracking::Tracking;
-use crate::util::{env_flag, now_ns};
+use crate::util::now_ns;
 use crate::xrt::*;
 use exposure::{IrAutoExposure, VisualAutoExposure};
 use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
@@ -31,11 +31,10 @@ impl Cameras {
     }
 
     pub fn start(&mut self, tracking: Arc<Tracking>, offset_ns: i64) -> bool {
-        let log = env_flag(super::session::LOG_ENV, false);
         let visual_sinks = tracking.slam.get().map_or(&[][..], |s| s.cam_sinks()).to_vec();
         let ir_sinks = tracking.constellation.get().map_or(&[][..], |c| c.frame_sinks()).to_vec();
-        eprintln!(
-            "[pimax] feeding {} tracking cameras to SLAM and {} to the constellation tracker",
+        info!(
+            "feeding {} tracking cameras to SLAM and {} to the constellation tracker",
             visual_sinks.len(),
             ir_sinks.len()
         );
@@ -46,15 +45,15 @@ impl Cameras {
             ir_sinks,
             offset_ns,
             ir_frames: 0,
-            visual_exposure: VisualAutoExposure::new(log),
-            ir_exposure: IrAutoExposure::new(log),
+            visual_exposure: VisualAutoExposure::new(),
+            ir_exposure: IrAutoExposure,
         }));
         // The hub has a single layout and its frame rate is set over HID, so any mode will do.
         let started = unsafe {
             xrt_fs_stream_start(self.xfs, &mut source.base, xrt_fs_capture_type::XRT_FS_CAPTURE_TYPE_TRACKING, 0)
         };
         if started != xrt_result::XRT_SUCCESS {
-            eprintln!("[pimax] tracking camera stream failed to start ({})", started.0);
+            error!("tracking camera stream failed to start ({})", started.0);
             return false;
         }
         true

@@ -12,7 +12,6 @@ use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream};
 
 const DEFAULT_REFRESH_HZ: u8 = 90;
 const REFRESH_HZ_ENV: &str = "PIMAX_REFRESH_HZ";
-pub const LOG_ENV: &str = "PIMAX_LOG";
 
 pub struct Interfaces {
     pub cmd: CommandDevice,

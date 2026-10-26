@@ -37,7 +37,7 @@ pub fn create(
     serial: &str,
     interfaces: Interfaces,
 ) -> (*mut xrt_device, Vec<*mut xrt_device>) {
-    eprintln!("Initializing pimax device, serial: {}", serial);
+    info!("Initializing pimax device, serial: {}", serial);
 
     let tracking = Arc::new(Tracking::new());
     let stop = Arc::new(AtomicBool::new(false));
@@ -70,8 +70,8 @@ pub fn create(
     let doc = file_calibration.or_else(|| startup::wait_for_calibration(&events_rx, deadline));
 
     if !startup::wait_for_display(&events_rx, deadline) {
-        eprintln!(
-            "[pimax] timed out after {DISPLAY_READY_TIMEOUT:?} waiting for the display to come up, continuing anyway"
+        warn!(
+            "timed out after {DISPLAY_READY_TIMEOUT:?} waiting for the display to come up, continuing anyway"
         );
     }
 
@@ -82,7 +82,7 @@ pub fn create(
                 let _ = tracking.slam.set(slam);
                 slam_up = true;
             }
-            None => eprintln!("[pimax] SLAM unavailable, tracking orientation only"),
+            None => warn!("SLAM unavailable, tracking orientation only"),
         }
     }
     let controllers = doc.as_ref().map_or_else(Vec::new, |doc| {

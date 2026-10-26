@@ -90,7 +90,7 @@ mod lighthouse {
         }
         let mut xsysd = Box::<xrt_system_devices>::default();
         if unsafe { steamvr_lh_create_devices(xp, &mut *xsysd) } != xrt_result::XRT_SUCCESS {
-            eprintln!("[pimax] SteamVR lighthouse driver failed, no lighthouse devices");
+            warn!("SteamVR lighthouse driver failed, no lighthouse devices");
             return Vec::new();
         }
         let mut trackers = Vec::new();
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn pimax_found(
     };
     let display_mcu = find_display_mcu(devices, pimax_device_type);
     let Some(interfaces) = open_interfaces(xp, main_mcu, display_mcu) else {
-        eprintln!("[pimax] failed to open the HID interfaces");
+        error!("failed to open the HID interfaces");
         return 0;
     };
 

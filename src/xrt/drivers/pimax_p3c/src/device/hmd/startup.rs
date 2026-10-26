@@ -29,7 +29,7 @@ pub fn calibration_from_file() -> Option<SlamCalibration> {
     match parsed {
         Ok(c) => Some(c),
         Err(e) => {
-            eprintln!("[pimax] slam_calibration.xml: {e}; reading the device instead");
+            warn!("slam_calibration.xml: {e}; reading the device instead");
             None
         }
     }
@@ -45,14 +45,14 @@ pub fn wait_for_calibration(
             if let Some(calibration_doc) = &c {
                 if let Err(e) = write_config_file(SLAM_CALIBRATION_FILE, calibration_doc.as_bytes())
                 {
-                    eprintln!("[pimax] Failed to store slam_calibration.xml: {:?}", e);
+                    warn!("Failed to store slam_calibration.xml: {:?}", e);
                 };
             };
 
             c.map_or(None, |xml| {
                 SlamCalibration::parse_xml(&xml)
                     .inspect_err(|e| {
-                        eprintln!("[pimax] Failed to parse slam calibration document: {:?}", e);
+                        error!("Failed to parse slam calibration document: {:?}", e);
                     })
                     .ok()
             })
@@ -60,7 +60,7 @@ pub fn wait_for_calibration(
         // Can't happen before the calibration event, but don't wedge if it does.
         Ok(Event::DisplayReady) => None,
         Err(_) => {
-            eprintln!("[pimax] timed out waiting for the calibration document");
+            warn!("timed out waiting for the calibration document");
             None
         }
     }
@@ -81,8 +81,8 @@ pub fn wait_for_display(events: &Receiver<Event>, deadline: Instant) -> bool {
 pub fn start_slam(tracking: &Tracking, doc: &SlamCalibration) -> Option<Slam> {
     let calib = calibration::to_slam_calibration(doc);
     let slam = Slam::create(tracking.graph.as_ptr(), calib)?;
-    eprintln!(
-        "[pimax] SLAM tracker up with {} cameras",
+    info!(
+        "SLAM tracker up with {} cameras",
         slam.cam_sinks().len()
     );
     Some(slam)
@@ -98,8 +98,8 @@ fn start_constellation(tracking: &Arc<Tracking>, doc: &SlamCalibration) -> Optio
     }
     let cams = pimax_protocol::camera::N_CAMS;
     let constellation = Constellation::create(tracking, doc, cams, models)?;
-    eprintln!(
-        "[pimax] constellation tracker up with {} cameras",
+    info!(
+        "constellation tracker up with {} cameras",
         constellation.frame_sinks().len()
     );
     Some(constellation)
@@ -129,7 +129,7 @@ pub fn start_cameras(
     doc: Option<&SlamCalibration>,
 ) -> Option<Cameras> {
     let Some(mut cameras) = Cameras::open(xp, tracking) else {
-        eprintln!("[pimax] tracking cameras not found");
+        warn!("tracking cameras not found");
         return None;
     };
     let offset_ns = doc.map_or(0, calibration::camera_time_offset_ns);

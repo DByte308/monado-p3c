@@ -1,4 +1,3 @@
-use super::LOG_ENV;
 use pimax_protocol::Error;
 use pimax_protocol::log::LogStream;
 
@@ -9,7 +8,6 @@ const LOG_BURST: usize = 128;
 
 pub(super) struct LogSession {
     logs: Vec<(&'static str, LogStream)>,
-    mirror: bool,
     stop: Arc<AtomicBool>,
 }
 
@@ -23,21 +21,13 @@ impl LogSession {
             .into_iter()
             .filter_map(|(name, log)| Some((name, log?)))
             .collect();
-        (!logs.is_empty()).then(|| Self {
-            logs,
-            mirror: std::env::var(LOG_ENV).is_ok_and(|v| v != "0"),
-            stop,
-        })
+        (!logs.is_empty()).then(|| Self { logs, stop })
     }
 
     pub(super) fn run(&mut self) -> Result<(), Error> {
         while !self.stop.load(Ordering::Relaxed) {
             for (tag, stream) in &mut self.logs {
-                stream.drain(LOG_BURST, |line| {
-                    if self.mirror {
-                        eprintln!("[pimax/{tag}] {line}");
-                    }
-                })?;
+                stream.drain(LOG_BURST, |line| debug!("{tag}: {line}"))?;
             }
         }
         Ok(())

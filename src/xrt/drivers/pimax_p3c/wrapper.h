@@ -10,6 +10,8 @@
 #include "util/u_device.h"
 #include "util/u_distortion_mesh.h"
 #include "util/u_var.h"
+#include "util/u_logging.h"
+#include "util/u_debug.h"
 #include "math/m_predict.h"
 #include "math/m_api.h"
 #include "math/m_space.h"

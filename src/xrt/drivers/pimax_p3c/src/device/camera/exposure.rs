@@ -22,11 +22,10 @@ pub fn ready(header: &FrameHeader, exposure: u16, gain: u16) -> bool {
 
 pub struct VisualAutoExposure {
     aeg: *mut u_autoexpgain,
-    log: bool,
 }
 
 impl VisualAutoExposure {
-    pub fn new(log: bool) -> Self {
+    pub fn new() -> Self {
         let aeg = unsafe {
             u_autoexpgain_create_with_steps(
                 u_aeg_strategy::U_AEG_STRATEGY_TRACKING,
@@ -43,7 +42,7 @@ impl VisualAutoExposure {
             u_var_add_root(root, name.as_ptr(), false);
             u_autoexpgain_add_vars(aeg, root, prefix.as_ptr().cast_mut());
         }
-        Self { aeg, log }
+        Self { aeg }
     }
 
     pub fn update(&mut self, tracking: &Tracking, header: &FrameHeader, image: &FrameRef) {
@@ -62,9 +61,7 @@ impl VisualAutoExposure {
         if (new_exposure, new_gain) == (exposure, gain) {
             return;
         }
-        if self.log {
-            eprintln!("[pimax] visual auto exposure: {exposure} us gain {gain} -> {new_exposure} us gain {new_gain}");
-        }
+        debug!("visual auto exposure: {exposure} us gain {gain} -> {new_exposure} us gain {new_gain}");
         settings.set_visual(new_exposure, new_gain);
     }
 }
@@ -78,15 +75,9 @@ impl Drop for VisualAutoExposure {
     }
 }
 
-pub struct IrAutoExposure {
-    log: bool,
-}
+pub struct IrAutoExposure;
 
 impl IrAutoExposure {
-    pub fn new(log: bool) -> Self {
-        Self { log }
-    }
-
     pub fn update(&mut self, tracking: &Tracking, header: &FrameHeader, band: &FrameRef) {
         let settings = &tracking.camera_settings;
         let (exposure, gain) = settings.ir();
@@ -101,12 +92,10 @@ impl IrAutoExposure {
             stats.end_image();
         }
         if let Some((new_exposure, new_gain)) = auto_exposure::step(exposure, gain, &stats) {
-            if self.log {
-                eprintln!(
-                    "[pimax] IR auto exposure: {} blobs of {:.1} px, {} clipped, peak {}: {exposure} us gain {gain} -> {new_exposure} us gain {new_gain}",
-                    stats.blobs, stats.px_per_blob(), stats.saturated, stats.peak
-                );
-            }
+            debug!(
+                "IR auto exposure: {} blobs of {:.1} px, {} clipped, peak {}: {exposure} us gain {gain} -> {new_exposure} us gain {new_gain}",
+                stats.blobs, stats.px_per_blob(), stats.saturated, stats.peak
+            );
             settings.set_ir(new_exposure, new_gain);
         }
     }

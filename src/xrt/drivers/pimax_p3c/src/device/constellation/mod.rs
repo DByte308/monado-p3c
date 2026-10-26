@@ -86,7 +86,7 @@ impl Constellation {
         let mut tracker: *mut t_constellation_tracker = ptr::null_mut();
         let ret = unsafe { t_constellation_tracker_create(graph, &mut params, &mut tracker) };
         if ret != 0 || tracker.is_null() {
-            eprintln!("[pimax] t_constellation_tracker_create failed ({ret})");
+            error!("t_constellation_tracker_create failed ({ret})");
             return None;
         }
 
@@ -96,7 +96,7 @@ impl Constellation {
         for (i, camera) in params.mosaics[0].cameras.iter().take(cam_count).enumerate() {
             let mut blob_sink = camera.blob_sink;
             if blob_sink.is_null() {
-                eprintln!("[pimax] constellation tracker gave no blob sink for camera {i}");
+                warn!("constellation tracker gave no blob sink for camera {i}");
                 frame_sinks.push(ptr::null_mut());
                 continue;
             }
