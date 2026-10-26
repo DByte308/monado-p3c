@@ -16,7 +16,6 @@ impl CameraSettings {
     pub const DEFAULT_EXPOSURE_VISUAL_US: u16 = 3500;
     pub const DEFAULT_GAIN_VISUAL: u16 = 60;
     pub const DEFAULT_EXPOSURE_IR_US: u16 = 0x28;
-    /// The stock host sends 0x3e, which blooms the LEDs into each other at arm's length.
     pub const DEFAULT_GAIN_IR: u16 = 20;
 
     pub fn to_cmd(&self) -> CmdSetCameraSettings {

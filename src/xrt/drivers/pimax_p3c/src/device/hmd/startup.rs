@@ -8,13 +8,11 @@ use crate::device::slam::Slam;
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
 use crate::util::env_flag;
-use crate::xrt::{xrt_device, xrt_tracking_origin};
+use crate::xrt::{xrt_device, xrt_prober, xrt_tracking_origin};
 use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const SLAM_ENV: &str = "PIMAX_SLAM";
 
@@ -44,9 +42,9 @@ pub fn wait_for_calibration(
     let remaining = deadline.saturating_duration_since(Instant::now());
     match events.recv_timeout(remaining) {
         Ok(Event::Calibration(c)) => {
-
             if let Some(calibration_doc) = &c {
-                if let Err(e) = write_config_file(SLAM_CALIBRATION_FILE, calibration_doc.as_bytes()) {
+                if let Err(e) = write_config_file(SLAM_CALIBRATION_FILE, calibration_doc.as_bytes())
+                {
                     eprintln!("[pimax] Failed to store slam_calibration.xml: {:?}", e);
                 };
             };
@@ -58,7 +56,7 @@ pub fn wait_for_calibration(
                     })
                     .ok()
             })
-        },
+        }
         // Can't happen before the calibration event, but don't wedge if it does.
         Ok(Event::DisplayReady) => None,
         Err(_) => {
@@ -80,10 +78,13 @@ pub fn wait_for_display(events: &Receiver<Event>, deadline: Instant) -> bool {
     }
 }
 
-pub fn start_slam(doc: &SlamCalibration) -> Option<Slam> {
+pub fn start_slam(tracking: &Tracking, doc: &SlamCalibration) -> Option<Slam> {
     let calib = calibration::to_slam_calibration(doc);
-    let slam = Slam::create(calib)?;
-    eprintln!("[pimax] SLAM tracker up with {} cameras", slam.cam_sinks().len());
+    let slam = Slam::create(tracking.graph.as_ptr(), calib)?;
+    eprintln!(
+        "[pimax] SLAM tracker up with {} cameras",
+        slam.cam_sinks().len()
+    );
     Some(slam)
 }
 
@@ -122,7 +123,17 @@ pub fn start_controllers(
     controllers
 }
 
-pub fn start_cameras(mut cameras: Cameras, tracking: &Arc<Tracking>, doc: Option<&SlamCalibration>) -> Option<Cameras> {
+pub fn start_cameras(
+    xp: *mut xrt_prober,
+    tracking: &Arc<Tracking>,
+    doc: Option<&SlamCalibration>,
+) -> Option<Cameras> {
+    let Some(mut cameras) = Cameras::open(xp, tracking) else {
+        eprintln!("[pimax] tracking cameras not found");
+        return None;
+    };
     let offset_ns = doc.map_or(0, calibration::camera_time_offset_ns);
-    cameras.start(tracking.clone(), offset_ns).then_some(cameras)
+    cameras
+        .start(tracking.clone(), offset_ns)
+        .then_some(cameras)
 }

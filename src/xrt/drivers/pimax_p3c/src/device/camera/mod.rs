@@ -1,6 +1,6 @@
 mod exposure;
 
-use crate::device::frame::{FrameRef, Graph};
+use crate::device::frame::FrameRef;
 use crate::device::tracking::Tracking;
 use crate::util::{env_flag, now_ns};
 use crate::xrt::*;
@@ -18,23 +18,19 @@ use std::time::Duration;
 const IR_AUTO_EXPOSURE_EVERY: u64 = 15;
 
 pub struct Cameras {
-    /// First: dropping it stops the stream and joins the frame server's thread, which is the
-    /// only caller into `source`.
-    _graph: Graph,
     xfs: *mut xrt_fs,
     source: Option<Box<CameraSource>>,
     first_slam_frame: Option<Receiver<()>>,
 }
 
 impl Cameras {
-    pub fn open(xp: *mut xrt_prober) -> Option<Self> {
-        let mut graph = Graph::new();
-        let mut finder = Finder { xfctx: graph.as_ptr(), xfs: ptr::null_mut() };
+    pub fn open(xp: *mut xrt_prober, tracking: &Tracking) -> Option<Self> {
+        let mut finder = Finder { xfctx: tracking.graph.as_ptr(), xfs: ptr::null_mut() };
         unsafe { xrt_prober_list_video_devices(xp, Some(on_video_device), &mut finder as *mut _ as *mut c_void) };
         if finder.xfs.is_null() {
             return None;
         }
-        Some(Self { _graph: graph, xfs: finder.xfs, source: None, first_slam_frame: None })
+        Some(Self { xfs: finder.xfs, source: None, first_slam_frame: None })
     }
 
     pub fn start(&mut self, tracking: Arc<Tracking>, offset_ns: i64) -> bool {
@@ -74,6 +70,12 @@ impl Cameras {
 
     pub fn wait_for_slam_frames(&self, timeout: Duration) -> bool {
         self.first_slam_frame.as_ref().is_some_and(|rx| rx.recv_timeout(timeout).is_ok())
+    }
+}
+
+impl Drop for Cameras {
+    fn drop(&mut self) {
+        unsafe { xrt_fs_stream_stop(self.xfs) };
     }
 }
 

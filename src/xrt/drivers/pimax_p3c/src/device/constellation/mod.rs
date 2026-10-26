@@ -4,7 +4,6 @@ pub mod led_model;
 
 pub use blobs::BLOB_DUMP_ENV;
 
-use crate::device::frame::Graph;
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
 use crate::util::env_flag;
@@ -31,8 +30,6 @@ impl Hand {
 }
 
 pub struct Constellation {
-    /// First, so the tracker is torn down before what it points into.
-    _graph: Graph,
     /// Null for cameras that failed to set up.
     frame_sinks: Vec<*mut xrt_frame_sink>,
     /// Kept alive for the tracker's lifetime: it holds the pointer.
@@ -59,7 +56,7 @@ impl Constellation {
         models: [Option<LedModel>; 2],
     ) -> Option<Self> {
         let cam_count = cam_count.min(doc.cameras.len()).min(XRT_TRACKING_MAX_CAMS as usize);
-        let mut graph = Graph::new();
+        let graph = tracking.graph.as_ptr();
         let mut source = Box::new(Source {
             base: t_constellation_tracker_tracking_source {
                 get_tracked_pose: Some(source_get_tracked_pose),
@@ -88,7 +85,7 @@ impl Constellation {
         }
 
         let mut tracker: *mut t_constellation_tracker = ptr::null_mut();
-        let ret = unsafe { t_constellation_tracker_create(graph.as_ptr(), &mut params, &mut tracker) };
+        let ret = unsafe { t_constellation_tracker_create(graph, &mut params, &mut tracker) };
         if ret != 0 || tracker.is_null() {
             eprintln!("[pimax] t_constellation_tracker_create failed ({ret})");
             return None;
@@ -110,7 +107,7 @@ impl Constellation {
                 tees.push(tee);
             }
             frame_sinks.push(blobs::create_blobwatch(
-                graph.as_ptr(),
+                graph,
                 blob_sink,
                 i,
                 camera,
@@ -124,7 +121,7 @@ impl Constellation {
             slots[hand as usize] = Slot::add_to_tracker(tracker, hand, model);
         }
 
-        Some(Self { _graph: graph, frame_sinks, _source: source, _tees: tees, slots })
+        Some(Self { frame_sinks, _source: source, _tees: tees, slots })
     }
 
     /// Null for cameras that failed to set up.

@@ -1,5 +1,6 @@
 use crate::device::camera_settings::CameraSettings;
 use crate::device::constellation::{Constellation, Hand};
+use crate::device::frame::Graph;
 use crate::device::hmd::distortion::PIMAX_DEVICE_CONFIG;
 use crate::device::slam::Slam;
 use crate::xrt::skew_tracker::SkewTracker;
@@ -24,6 +25,7 @@ pub struct ControllerHapticFrame {
 }
 
 pub struct Tracking {
+    pub graph: Graph,
     pub clock: Mutex<SkewTracker>,
     /// Must be set before the camera thread starts.
     pub slam: OnceLock<Slam>,
@@ -38,6 +40,7 @@ pub struct Tracking {
 impl Tracking {
     pub fn new() -> Self {
         Self {
+            graph: Graph::new(),
             clock: Mutex::new(SkewTracker::new(2048)),
             slam: OnceLock::new(),
             constellation: OnceLock::new(),

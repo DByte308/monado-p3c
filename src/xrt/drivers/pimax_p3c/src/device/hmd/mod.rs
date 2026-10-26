@@ -34,9 +34,9 @@ pub struct PimaxHmd {
 }
 
 pub fn create(
+    xp: *mut xrt_prober,
     serial: &str,
     interfaces: Interfaces,
-    cameras: Option<Cameras>,
 ) -> (*mut xrt_device, Vec<*mut xrt_device>) {
     eprintln!("Initializing pimax device, serial: {}", serial);
 
@@ -79,7 +79,7 @@ pub fn create(
 
     let mut slam_up = false;
     if startup::slam_wanted() {
-        match doc.as_ref().and_then(startup::start_slam) {
+        match doc.as_ref().and_then(|doc| startup::start_slam(&tracking, doc)) {
             Some(slam) => {
                 let _ = tracking.slam.set(slam);
                 slam_up = true;
@@ -94,7 +94,7 @@ pub fn create(
     unsafe { views::setup_views(&mut me) };
 
     if slam_up || tracking.constellation.get().is_some() {
-        me.cameras = cameras.and_then(|c| startup::start_cameras(c, &tracking, doc.as_ref()));
+        me.cameras = startup::start_cameras(xp, &tracking, doc.as_ref());
     }
 
     (Box::into_raw(me) as *mut xrt_device, controllers)
@@ -162,10 +162,6 @@ unsafe extern "C" fn pimax_get_tracked_pose(
 
 unsafe extern "C" fn pimax_destroy(xdev: *mut xrt_device) {
     let mut me = unsafe { Box::from_raw(xdev as *mut PimaxHmd) };
-    // Upstream of the trackers first, while they still drain their queues, so no push is left
-    // blocked: Basalt may hold images back until the IMU covers them, so the IMU thread has to
-    // outlive the camera stream. The trackers are torn down when the last `Tracking` reference,
-    // ours, drops.
     drop(me.cameras.take());
     me.stop.store(true, Ordering::Relaxed);
     join(me.imu_thread.take());

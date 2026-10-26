@@ -1,4 +1,3 @@
-use crate::device::frame::Graph;
 use crate::xrt::*;
 
 use std::ptr;
@@ -7,8 +6,6 @@ mod basalt;
 pub mod calibration;
 
 pub struct Slam {
-    /// First, so the tracker is torn down before `_calibration`.
-    _graph: Graph,
     tracker: *mut xrt_tracked_slam,
     sinks: *mut xrt_slam_sinks,
     _calibration: Box<t_slam_calibration>,
@@ -19,7 +16,7 @@ unsafe impl Send for Slam {}
 unsafe impl Sync for Slam {}
 
 impl Slam {
-    pub fn create(calibration: t_slam_calibration) -> Option<Self> {
+    pub fn create(graph: *mut xrt_frame_context, calibration: t_slam_calibration) -> Option<Self> {
         let calibration = Box::new(calibration);
         let cam_count = calibration.cam_count as usize;
 
@@ -46,11 +43,10 @@ impl Slam {
             None
         };
 
-        let mut graph = Graph::new();
         let mut tracker: *mut xrt_tracked_slam = ptr::null_mut();
         let mut sinks: *mut xrt_slam_sinks = ptr::null_mut();
         let created =
-            unsafe { t_slam_create(graph.as_ptr(), &mut config, &mut tracker, &mut sinks) };
+            unsafe { t_slam_create(graph, &mut config, &mut tracker, &mut sinks) };
         drop(config_files);
         if created != 0 || tracker.is_null() || sinks.is_null() {
             eprintln!("[pimax] t_slam_create failed ({created}); is libbasalt.so installed?");
@@ -68,7 +64,6 @@ impl Slam {
         }
 
         Some(Self {
-            _graph: graph,
             tracker,
             sinks,
             _calibration: calibration,

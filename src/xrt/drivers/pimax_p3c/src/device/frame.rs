@@ -1,12 +1,14 @@
 use crate::xrt::*;
 use pimax_protocol::camera::{CAM_H, CAM_W, FrameHeader, N_CAMS};
 
+use std::cell::UnsafeCell;
 use std::ptr::{self, NonNull};
 
-/// Join every thread that pushes into the graph before dropping it.
+/// Join every thread that pushes into the graph before dropping it. Nodes are broken apart
+/// newest first, so add a source after the sinks it feeds.
 pub struct Graph {
     /// Boxed: the nodes keep its address.
-    xfctx: Box<xrt_frame_context>,
+    xfctx: Box<UnsafeCell<xrt_frame_context>>,
 }
 
 unsafe impl Send for Graph {}
@@ -14,17 +16,17 @@ unsafe impl Sync for Graph {}
 
 impl Graph {
     pub fn new() -> Self {
-        Self { xfctx: Box::new(xrt_frame_context { nodes: ptr::null_mut() }) }
+        Self { xfctx: Box::new(UnsafeCell::new(xrt_frame_context { nodes: ptr::null_mut() })) }
     }
 
-    pub fn as_ptr(&mut self) -> *mut xrt_frame_context {
-        &mut *self.xfctx
+    pub fn as_ptr(&self) -> *mut xrt_frame_context {
+        self.xfctx.get()
     }
 }
 
 impl Drop for Graph {
     fn drop(&mut self) {
-        unsafe { xrt_frame_context_destroy_nodes(&mut *self.xfctx) };
+        unsafe { xrt_frame_context_destroy_nodes(self.xfctx.get()) };
     }
 }
 

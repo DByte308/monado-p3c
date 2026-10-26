@@ -1,4 +1,3 @@
-use crate::device::camera::Cameras;
 use crate::device::session::Interfaces;
 use crate::xrt::os_hid::OsHid;
 use crate::xrt::{
@@ -163,13 +162,8 @@ pub unsafe extern "C" fn pimax_found(
         return 0;
     };
 
-    let cameras = Cameras::open(xp);
-    if cameras.is_none() {
-        eprintln!("[pimax] tracking cameras not found");
-    }
-
     let cap = XRT_MAX_DEVICES_PER_PROBE as usize;
-    let mut xdevs = device::create_devices(interfaces, cameras);
+    let mut xdevs = device::create_devices(xp, interfaces);
     if xdevs.is_empty() {
         return 0;
     }
