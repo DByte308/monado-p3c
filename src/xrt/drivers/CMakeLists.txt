@@ -691,19 +691,16 @@ if(XRT_BUILD_DRIVER_SOLARXR)
 	list(APPEND ENABLED_DRIVERS solarxr)
 endif()
 
-# # Example of how a rust driver is added, will be replaced with the first rust driver
-# if(XRT_BUILD_DRIVER_EXAMPLE)
-# 	list(APPEND MONADO_RUST_DRIVERS example)
-# 	# libraries the driver calls, like target_link_libraries
-# 	list(APPEND MONADO_RUST_LIBRARIES constellation drv_multi)
-# 	if(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE)
-# 		list(APPEND MONADO_RUST_LIBRARIES drv_steamvr_lh)
-# 	endif()
-#
-# 	add_library(drv_example INTERFACE)
-# 	target_link_libraries(drv_example INTERFACE monado_rust)
-# 	list(APPEND ENABLED_HEADSET_DRIVERS example)
-# endif()
+if(XRT_BUILD_DRIVER_PIMAX_P3C)
+	list(APPEND MONADO_RUST_DRIVERS pimax_p3c)
+	list(APPEND MONADO_RUST_LIBRARIES constellation drv_multi)
+	if(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE)
+		list(APPEND MONADO_RUST_LIBRARIES drv_steamvr_lh)
+	endif()
+	add_library(drv_pimax_p3c INTERFACE)
+	target_link_libraries(drv_pimax_p3c INTERFACE monado_rust)
+	list(APPEND ENABLED_HEADSET_DRIVERS pimax_p3c)
+endif()
 
 if(MONADO_RUST_DRIVERS)
 	corrosion_import_crate(

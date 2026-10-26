@@ -107,6 +107,10 @@
 #endif
 #endif
 
+#ifdef XRT_BUILD_DRIVER_PIMAX_P3C
+#include "pimax_p3c/pimax_interface.h"
+#endif
+
 
 /*!
  * Builders
@@ -218,6 +222,10 @@ struct xrt_prober_entry target_entry_list[] = {
 #ifdef XRT_BUILD_DRIVER_HDK
     {HDK_VID, HDK_PID, hdk_found, "OSVR HDK", "osvr"},
 #endif // XRT_BUILD_DRIVER_HDK
+
+#ifdef XRT_BUILD_DRIVER_PIMAX_P3C
+    {PIMAX_VID, PIMAX_HID_PID_P3C10, pimax_found, "Pimax Crystal Super", "pimax_p3c"},
+#endif // XRT_BUILD_DRIVER_PIMAX_P3C
 
     {0x0000, 0x0000, NULL, NULL, NULL}, // Terminate
 };
