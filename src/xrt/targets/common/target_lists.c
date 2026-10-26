@@ -225,6 +225,9 @@ struct xrt_prober_entry target_entry_list[] = {
 
 #ifdef XRT_BUILD_DRIVER_PIMAX_P3C
     {PIMAX_VID, PIMAX_HID_PID_P3C10, pimax_found, "Pimax Crystal Super", "pimax_p3c"},
+    {PIMAX_VID, PIMAX_HID_PID_P3C9, pimax_found, "Pimax Crystal Light", "pimax_p3c"},
+    {PIMAX_VID, PIMAX_HID_PID_K10, pimax_found, "Pimax Dream Air SE", "pimax_p3c"},
+    {PIMAX_VID, PIMAX_HID_PID_K11, pimax_found, "Pimax Dream Air", "pimax_p3c"},
 #endif // XRT_BUILD_DRIVER_PIMAX_P3C
 
     {0x0000, 0x0000, NULL, NULL, NULL}, // Terminate

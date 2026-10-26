@@ -55,8 +55,6 @@ impl Slot {
         let mut params = t_constellation_tracker_device_params {
             led_model: model.as_tracker_model(),
             tracking_source: &mut slot.source,
-            has_imu_calibration: false,
-            imu_calibration: unsafe { std::mem::zeroed() },
             imu_sink: ptr::null_mut(),
         };
         let ret = unsafe { t_constellation_tracker_add_device(tracker, &mut params, &mut slot.base, &mut slot.id) };

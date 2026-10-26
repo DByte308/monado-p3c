@@ -1,13 +1,9 @@
-use crate::device;
+use crate::{device, xrt};
 use crate::device::camera::Cameras;
 use crate::device::os_hid::OsHid;
 use crate::device::session::Interfaces;
-use crate::xrt::{
-    PIMAX_ALT_DISPLAY_PID, PIMAX_ALT_HID_PID, PIMAX_DISPLAY_PID, PIMAX_VID, XRT_MAX_DEVICES_PER_PROBE, cJSON,
-    xrt_bus_type, xrt_device, xrt_device_destroy, xrt_prober, xrt_prober_device, xrt_prober_found_func_t,
-    xrt_prober_open_hid_interface,
-};
-use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream, LogStream};
+use crate::xrt::{cJSON, xrt_bus_type, xrt_device, xrt_device_destroy, xrt_prober, xrt_prober_device, xrt_prober_found_func_t, xrt_prober_open_hid_interface, XRT_MAX_DEVICES_PER_PROBE};
+use pimax_protocol::{pimax_device, CommandDevice, ControllerStatusStream, HmdStatusStream, LogStream};
 use std::os::raw::c_int;
 use std::ptr;
 
@@ -30,12 +26,18 @@ fn find_display_mcu(
     main_mcu: *mut xrt_prober_device,
     devices: &[*mut xrt_prober_device],
 ) -> Option<*mut xrt_prober_device> {
-    let display_pid = if unsafe { (*main_mcu).product_id } as u32 == PIMAX_ALT_HID_PID {
-        PIMAX_ALT_DISPLAY_PID
-    } else {
-        PIMAX_DISPLAY_PID
+    let device = match unsafe { (*main_mcu).product_id } as u32 {
+        xrt::PIMAX_HID_PID_P3C10 => pimax_device::P3C10,
+        xrt::PIMAX_HID_PID_P3C9 => pimax_device::P3C10,
+        xrt::PIMAX_HID_PID_K10 => pimax_device::P3C10,
+        xrt::PIMAX_HID_PID_K11 => pimax_device::P3C10,
+        _ => return None
     };
-    devices.iter().copied().find(|&d| is_usb(d, PIMAX_VID, display_pid))
+
+    devices
+        .iter()
+        .copied()
+        .find(|&d| is_usb(d, device.vid as u32, device.display_pid as u32))
 }
 
 fn open_hid(xp: *mut xrt_prober, dev: *mut xrt_prober_device, iface: c_int) -> Option<OsHid> {
@@ -74,17 +76,23 @@ mod lighthouse {
     use super::{destroy, is_usb};
     use crate::util::env_flag;
     use crate::xrt::{
-        VALVE_VID, VIVE_WATCHMAN_DONGLE, VIVE_WATCHMAN_DONGLE_GEN2, steamvr_lh_create_devices, xrt_device,
-        xrt_device_name, xrt_device_type, xrt_prober, xrt_prober_device, xrt_result, xrt_system_devices,
+        VALVE_VID, VIVE_WATCHMAN_DONGLE, VIVE_WATCHMAN_DONGLE_GEN2, steamvr_lh_create_devices,
+        xrt_device, xrt_device_name, xrt_device_type, xrt_prober, xrt_prober_device, xrt_result,
+        xrt_system_devices,
     };
 
     fn watchman_dongle_present(devices: &[*mut xrt_prober_device]) -> bool {
         devices.iter().any(|&d| {
-            is_usb(d, VALVE_VID, VIVE_WATCHMAN_DONGLE) || is_usb(d, VALVE_VID, VIVE_WATCHMAN_DONGLE_GEN2)
+            is_usb(d, VALVE_VID, VIVE_WATCHMAN_DONGLE)
+                || is_usb(d, VALVE_VID, VIVE_WATCHMAN_DONGLE_GEN2)
         })
     }
 
-    fn create_trackers(xp: *mut xrt_prober, devices: &[*mut xrt_prober_device], cap: usize) -> Vec<*mut xrt_device> {
+    fn create_trackers(
+        xp: *mut xrt_prober,
+        devices: &[*mut xrt_prober_device],
+        cap: usize,
+    ) -> Vec<*mut xrt_device> {
         if !env_flag("PIMAX_LIGHTHOUSE", true) || !watchman_dongle_present(devices) {
             return Vec::new();
         }
@@ -149,7 +157,8 @@ pub unsafe extern "C" fn pimax_found(
 ) -> c_int {
     let devices = unsafe { std::slice::from_raw_parts(devices, device_count) };
     let main_mcu = devices[index];
-    let Some(interfaces) = open_interfaces(xp, main_mcu, find_display_mcu(main_mcu, devices)) else {
+    let Some(interfaces) = open_interfaces(xp, main_mcu, find_display_mcu(main_mcu, devices))
+    else {
         eprintln!("[pimax] failed to open the HID interfaces");
         return 0;
     };
