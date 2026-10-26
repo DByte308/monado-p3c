@@ -2,14 +2,14 @@ mod pose;
 
 use crate::device::constellation::led_model::LedModel;
 use crate::device::math::{pose_transform_point, quat_rotate_vec3};
-use crate::util::{create_xrt_imu_sample, now_ns};
+use crate::util::create_xrt_imu_sample;
 use crate::xrt::*;
 
 use super::Hand;
 use pose::slot_get_tracked_pose;
 
 use std::ptr;
-use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 #[repr(C)]
 pub struct Slot {
@@ -18,7 +18,6 @@ pub struct Slot {
     tracker: *mut t_constellation_tracker,
     imu_sink: AtomicPtr<xrt_imu_sink>,
     t_imu_device: xrt_pose,
-    last_observed_ns: AtomicI64,
     id: t_constellation_device_id_t,
     hand: Hand,
 }
@@ -34,7 +33,6 @@ impl Slot {
             tracker,
             imu_sink: AtomicPtr::new(ptr::null_mut()),
             t_imu_device,
-            last_observed_ns: AtomicI64::new(i64::MIN / 2),
             id: XRT_CONSTELLATION_INVALID_DEVICE_ID as t_constellation_device_id_t,
             hand,
         })
@@ -69,13 +67,6 @@ impl Slot {
             unsafe { xrt_sink_push_imu(sink, &mut sample) };
         }
     }
-
-    fn push_sample(&self, sample: &t_constellation_tracker_sample) {
-        if !sample.has_world_pose {
-            return;
-        }
-        self.last_observed_ns.store(now_ns(), Ordering::Relaxed);
-    }
 }
 
 fn model_to_imu_frame(model: &mut LedModel) {
@@ -86,9 +77,7 @@ fn model_to_imu_frame(model: &mut LedModel) {
 }
 
 unsafe extern "C" fn slot_push_sample(
-    device: *mut t_constellation_tracker_device,
-    sample: *mut t_constellation_tracker_sample,
+    _device: *mut t_constellation_tracker_device,
+    _sample: *mut t_constellation_tracker_sample,
 ) {
-    let me = unsafe { &*(device as *const Slot) };
-    me.push_sample(unsafe { &*sample });
 }
