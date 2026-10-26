@@ -4,13 +4,13 @@ use crate::device::tracking::{Latest, Tracking};
 use crate::util::{create_xrt_imu_sample, now_ns};
 use pimax_protocol::status::controller::ControllerStatus;
 use pimax_protocol::status::hmd::HmdStatus;
-use pimax_protocol::{ControllerStatusStream, Error, HmdStatusStream, ImuFormat, ImuPoll};
+use pimax_protocol::{ControllerStatusStream, Error, HmdStatusStream, ImuPoll};
 
 use pimax_protocol::device::PimaxSubDevice;
+use pimax_protocol::status::imu::ImuSample;
+use pimax_protocol::status::stream::StatusStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use pimax_protocol::status::imu::{CONTROLLER_FORMAT, HMD_FORMAT, ImuSample};
-use pimax_protocol::status::stream::StatusStream;
 
 /// While the headset's stream is quiet, bounds how late the controllers' stream and `stop`
 /// are looked at.
@@ -60,11 +60,6 @@ impl StatusSession {
     /// Blocks on the headset's stream so each report is timestamped on the host as soon as it
     /// lands.
     pub(super) fn run(&mut self) -> Result<(), Error> {
-        self.hmd_status_stream.set_format(HMD_FORMAT);
-        if let Some(imu) = self.controller_status_stream.as_mut() {
-            imu.set_format(CONTROLLER_FORMAT, CONTROLLER_FORMAT);
-        }
-
         while !self.stop.load(Ordering::Relaxed) {
             if let ImuPoll::Report(report) = self.hmd_status_stream.poll(HMD_POLL_MS)? {
                 self.reports.on_hmd_status(report);
@@ -114,7 +109,11 @@ impl Reports {
             _ => return,
         };
         let to_host = |sample: &ImuSample| {
-            self.tracking.clock.lock().unwrap().to_host(sample.timestamp_us as i64 * 1000)
+            self.tracking
+                .clock
+                .lock()
+                .unwrap()
+                .to_host(sample.timestamp_us as i64 * 1000)
         };
         let Some(host_ns) = to_host(&status.imu[0]) else {
             return;
@@ -123,7 +122,9 @@ impl Reports {
         if let Some(constellation) = self.tracking.constellation.get() {
             let mut last_ns = i64::MIN;
             for sample in &status.imu {
-                let Some(sample_ns) = to_host(sample) else { continue };
+                let Some(sample_ns) = to_host(sample) else {
+                    continue;
+                };
                 // A zero offset would hand the fusion two samples at one instant.
                 if sample_ns <= last_ns {
                     continue;

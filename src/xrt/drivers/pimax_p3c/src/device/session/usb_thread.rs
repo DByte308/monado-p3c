@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
 use std::thread;
+use pimax_protocol::status::imu::{CONTROLLER_FORMAT, HMD_FORMAT};
 
 pub enum Event {
     Calibration(Option<String>),
@@ -47,12 +48,12 @@ pub fn run_usb_thread(
     if let Err(e) = session.activate_eye_tracker() {
         eprintln!("[pimax] eye tracking enable failed {e}")
     }
-    if let Some((hmd, controller_left, controller_right)) = session.read_imu_config() {
-        hmd_status_stream.set_format(hmd);
-        controller_status_stream
-            .as_mut()
-            .map(|s| s.set_format(controller_left, controller_right));
-    }
+    let (hmd, controller_left, controller_right) = session.read_imu_config()
+        .unwrap_or((HMD_FORMAT, CONTROLLER_FORMAT, CONTROLLER_FORMAT));
+    hmd_status_stream.set_format(hmd);
+    controller_status_stream
+        .as_mut()
+        .map(|s| s.set_format(controller_left, controller_right));
 
     let status_thread = thread::spawn({
         let (tracking, stop) = (tracking.clone(), stop.clone());
