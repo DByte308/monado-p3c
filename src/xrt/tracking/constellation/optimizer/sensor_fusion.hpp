@@ -36,6 +36,7 @@
 namespace xrt::tracking::constellation {
 
 // Declared here rather than included, since the tracker's internal header is the one that includes this file.
+struct Camera;
 struct CameraSample;
 struct ConstellationTracker;
 
@@ -83,7 +84,13 @@ struct DeviceObservation
 	//! The camera that this observation is tied to
 	uint32_t camera_idx;
 
-	//! The camera pose at the timestamp
+	//! When the camera's frame was exposed, which is what its world pose is looked up at.
+	timepoint_ns timestamp_ns;
+
+	/*!
+	 * The camera pose at the timestamp. For a camera that moves this is refreshed every build, see
+	 * @ref CameraDescription::moving_camera.
+	 */
 	xrt_pose Tcv_world_cam;
 
 	//! Whether @ref Tcv_world_cam_covariance holds anything, it does not for cameras that are taken as exact.
@@ -320,6 +327,15 @@ public: // Fields
 
 	//! Intrinsics and distortion, which is what turns a LED in the device's frame into a pixel.
 	camera_model params;
+
+	/*!
+	 * The camera, for a camera whose mosaic follows a tracking origin, null for one that stays put.
+	 *
+	 * A tracking origin like a SLAM tracker usually only has a prediction for the moment a frame arrives, and an
+	 * actual estimate for it a little later. Its observations re-read their pose through this every build, so
+	 * that by the time a keyframe is marginalized it holds the estimate rather than the prediction.
+	 */
+	constellation::Camera *moving_camera;
 };
 
 /*

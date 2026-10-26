@@ -80,6 +80,7 @@ constructObservation(SensorFusion *fusion,
 
 	out_observation = {
 	    .camera_idx = sample.camera_index,
+	    .timestamp_ns = sample.timestamp_ns,
 	    .Tcv_world_cam = Tcv_world_cam,
 	    .has_Tcv_world_cam_covariance = sample.Txr_world_cam_covariance.has_value(),
 	    .Tcv_world_cam_covariance = Tcv_world_cam_covariance,
@@ -1599,6 +1600,8 @@ struct SensorFusionProblem
 	bool
 	buildLocked(SensorFusion &fusion)
 	{
+		refreshMovingCameraPosesLocked(fusion);
+
 		ceres::Problem::Options options{};
 		options.manifold_ownership = ceres::DO_NOT_TAKE_OWNERSHIP;
 		options.loss_function_ownership = ceres::DO_NOT_TAKE_OWNERSHIP;

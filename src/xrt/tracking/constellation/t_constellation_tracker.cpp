@@ -1538,6 +1538,7 @@ ConstellationTracker::addDevice(t_constellation_tracker_device_params *params, t
 			    .mosaic_idx = mosaic->index,
 			    .camera_idx = camera->index,
 			    .params = camera->model,
+			    .moving_camera = mosaic->tracking_origin != nullptr ? camera.get() : nullptr,
 			});
 		}
 	}
