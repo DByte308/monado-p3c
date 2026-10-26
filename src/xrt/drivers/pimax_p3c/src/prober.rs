@@ -1,12 +1,18 @@
-use crate::{device, xrt};
 use crate::device::camera::Cameras;
-use crate::device::os_hid::OsHid;
 use crate::device::session::Interfaces;
-use crate::xrt::{cJSON, xrt_bus_type, xrt_device, xrt_device_destroy, xrt_prober, xrt_prober_device, xrt_prober_found_func_t, xrt_prober_open_hid_interface, XRT_MAX_DEVICES_PER_PROBE};
-use pimax_protocol::{pimax_device, CommandDevice, ControllerStatusStream, HmdStatusStream, LogStream, IFACE_STATUS_HMD, IFACE_STATUS_CONTROLLER, IFACE_MCU_LOG, IFACE_DISPLAY_LOG, IFACE_COMMAND};
+use crate::xrt::os_hid::OsHid;
+use crate::xrt::{
+    XRT_MAX_DEVICES_PER_PROBE, cJSON, xrt_bus_type, xrt_device, xrt_device_destroy, xrt_prober,
+    xrt_prober_device, xrt_prober_found_func_t, xrt_prober_open_hid_interface,
+};
+use crate::{device, xrt};
+use pimax_protocol::pimax_device::PimaxP3CDevice;
+use pimax_protocol::{
+    CommandDevice, ControllerStatusStream, HmdStatusStream, IFACE_COMMAND, IFACE_DISPLAY_LOG,
+    IFACE_MCU_LOG, IFACE_STATUS_CONTROLLER, IFACE_STATUS_HMD, LogStream, pimax_device,
+};
 use std::os::raw::c_int;
 use std::ptr;
-use pimax_protocol::pimax_device::PimaxP3CDevice;
 
 const _: xrt_prober_found_func_t = Some(pimax_found);
 
@@ -149,11 +155,10 @@ pub unsafe extern "C" fn pimax_found(
         xrt::PIMAX_HID_PID_P3C9 => pimax_device::P3C9,
         xrt::PIMAX_HID_PID_K10 => pimax_device::K10,
         xrt::PIMAX_HID_PID_K11 => pimax_device::K11,
-        _ => return 0
+        _ => return 0,
     };
     let display_mcu = find_display_mcu(devices, pimax_device_type);
-    let Some(interfaces) = open_interfaces(xp, main_mcu, display_mcu)
-    else {
+    let Some(interfaces) = open_interfaces(xp, main_mcu, display_mcu) else {
         eprintln!("[pimax] failed to open the HID interfaces");
         return 0;
     };

@@ -9,3 +9,4 @@ include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
 pub mod skew_tracker;
 pub mod math;
+pub mod os_hid;

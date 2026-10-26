@@ -6,7 +6,6 @@ mod controller;
 mod frame;
 mod hmd;
 mod math;
-pub mod os_hid;
 pub mod session;
 mod slam;
 mod tracking;
