@@ -7,13 +7,10 @@ use crate::xrt::*;
 use pimax_protocol::status::hmd::HmdStatus;
 
 use pimax_protocol::status::controller::ControllerStatus;
-use std::collections::VecDeque;
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
-
-/// About a second at 500 Hz; anything older is useless to the tracker anyway.
-const IMU_QUEUE_CAP: usize = 512;
+use arraydeque::{ArrayDeque, Wrapping};
 
 #[derive(Clone, Copy)]
 pub struct Latest<T> {
@@ -36,10 +33,10 @@ pub struct Tracking {
     pub camera_settings: CameraSettings,
     pub hmd_status: Mutex<Option<Latest<HmdStatus>>>,
     pub controller_status: [Mutex<Option<Latest<ControllerStatus>>>; 2],
-    controller_haptic_queue: Mutex<VecDeque<ControllerHapticFrame>>,
+    controller_haptic_queue: Mutex<ArrayDeque<ControllerHapticFrame, 16, Wrapping>>,
     /// Basalt's input queues are bounded and a push into a full one blocks, so nothing that has
     /// to stay responsive (the status thread) may call into the tracker directly.
-    imu_queue: Mutex<VecDeque<xrt_imu_sample>>,
+    imu_queue: Mutex<ArrayDeque<xrt_imu_sample, 512, Wrapping>>,
     imu_queued: Condvar,
 }
 
@@ -52,17 +49,14 @@ impl Tracking {
             camera_settings: CameraSettings::default(),
             hmd_status: Mutex::new(None),
             controller_status: [Mutex::new(None), Mutex::new(None)],
-            controller_haptic_queue: Mutex::new(VecDeque::with_capacity(16)),
-            imu_queue: Mutex::new(VecDeque::with_capacity(IMU_QUEUE_CAP)),
+            controller_haptic_queue: Mutex::new(ArrayDeque::new()),
+            imu_queue: Mutex::new(ArrayDeque::new()),
             imu_queued: Condvar::new(),
         }
     }
 
     pub fn queue_imu(&self, reading: xrt_imu_sample) {
         let mut q = self.imu_queue.lock().unwrap();
-        if q.len() == IMU_QUEUE_CAP {
-            q.pop_front();
-        }
         q.push_back(reading);
         self.imu_queued.notify_one();
     }
@@ -75,9 +69,6 @@ impl Tracking {
 
     pub fn queue_haptic_frame(&self, haptic: ControllerHapticFrame) {
         let mut q = self.controller_haptic_queue.lock().unwrap();
-        if q.len() == q.capacity() {
-            q.pop_front();
-        }
         q.push_back(haptic);
     }
 
