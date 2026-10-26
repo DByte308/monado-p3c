@@ -19,14 +19,12 @@ pub struct Slot {
     imu_sink: AtomicPtr<xrt_imu_sink>,
     t_imu_device: xrt_pose,
     last_observed_ns: AtomicI64,
-    samples: AtomicU64,
-    log: bool,
     id: t_constellation_device_id_t,
     hand: Hand,
 }
 
 impl Slot {
-    fn new(hand: Hand, tracker: *mut t_constellation_tracker, t_imu_device: xrt_pose, log: bool) -> Box<Self> {
+    fn new(hand: Hand, tracker: *mut t_constellation_tracker, t_imu_device: xrt_pose) -> Box<Self> {
         Box::new(Slot {
             base: t_constellation_tracker_device { push_constellation_tracker_sample: Some(slot_push_sample) },
             source: t_constellation_tracker_tracking_source {
@@ -37,8 +35,6 @@ impl Slot {
             imu_sink: AtomicPtr::new(ptr::null_mut()),
             t_imu_device,
             last_observed_ns: AtomicI64::new(i64::MIN / 2),
-            samples: AtomicU64::new(0),
-            log,
             id: XRT_CONSTELLATION_INVALID_DEVICE_ID as t_constellation_device_id_t,
             hand,
         })
@@ -48,10 +44,9 @@ impl Slot {
         tracker: *mut t_constellation_tracker,
         hand: Hand,
         mut model: LedModel,
-        log: bool,
     ) -> Option<Box<Self>> {
         model_to_imu_frame(&mut model);
-        let mut slot = Self::new(hand, tracker, model.imu_to_device, log);
+        let mut slot = Self::new(hand, tracker, model.imu_to_device);
         let mut params = t_constellation_tracker_device_params {
             led_model: model.as_tracker_model(),
             tracking_source: &mut slot.source,
@@ -63,20 +58,14 @@ impl Slot {
             return None;
         }
         slot.imu_sink.store(params.imu_sink, Ordering::Release);
-        if log {
-            eprintln!("[pimax] {hand:?} controller added to the constellation tracker as device {}", slot.id);
-        }
+        eprintln!("[pimax] {hand:?} controller added to the constellation tracker as device {}", slot.id);
         Some(slot)
     }
 
-    /// In the IMU's own frame, not the LED frame.
     pub fn push_imu(&self, timestamp_ns: i64, accel_m_s2: [f32; 3], gyro_rad_s: [f32; 3]) {
-        let accel = xrt_vec3 { x: accel_m_s2[0], y: accel_m_s2[1], z: accel_m_s2[2] };
-        let gyro = xrt_vec3 { x: gyro_rad_s[0], y: gyro_rad_s[1], z: gyro_rad_s[2] };
-
         let sink = self.imu_sink.load(Ordering::Acquire);
         if !sink.is_null() {
-            let mut sample = create_xrt_imu_sample(timestamp_ns, accel, gyro);
+            let mut sample = create_xrt_imu_sample(timestamp_ns, accel_m_s2.into(), gyro_rad_s.into());
             unsafe { xrt_sink_push_imu(sink, &mut sample) };
         }
     }
@@ -86,16 +75,6 @@ impl Slot {
             return;
         }
         self.last_observed_ns.store(now_ns(), Ordering::Relaxed);
-        if self.samples.fetch_add(1, Ordering::Relaxed) == 0 {
-            eprintln!(
-                "[pimax] first constellation fix for {:?} (device {}): {} of {} LEDs, {:.2} px error",
-                self.hand,
-                self.id,
-                sample.metrics.matched_blob_count,
-                sample.metrics.visible_led_count,
-                sample.metrics.reprojection_error
-            );
-        }
     }
 }
 

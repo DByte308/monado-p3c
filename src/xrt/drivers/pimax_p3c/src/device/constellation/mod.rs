@@ -118,11 +118,10 @@ impl Constellation {
             ));
         }
 
-        let log = env_flag(super::session::LOG_ENV, false);
         let mut slots = [None, None];
         for (hand, model) in Hand::BOTH.into_iter().zip(models) {
             let Some(model) = model else { continue };
-            slots[hand as usize] = Slot::add_to_tracker(tracker, hand, model, log);
+            slots[hand as usize] = Slot::add_to_tracker(tracker, hand, model);
         }
 
         Some(Self { _graph: graph, frame_sinks, _source: source, _tees: tees, slots })
