@@ -3,22 +3,18 @@ mod startup;
 mod views;
 
 use crate::device::camera::Cameras;
-use crate::device::session::{Interfaces, run_usb_thread};
+use crate::device::session::Interfaces;
 use crate::device::tracking::Tracking;
 use crate::util::{option_bool, set_str};
 use crate::xrt::*;
 
 use crate::device::hmd::distortion::PIMAX_DEVICE_CONFIG;
+use crate::device::session::usb_thread::{RunUsbThreadReturn, UsbThreads, run_usb_thread};
 use crate::xrt::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 const SLAM_ENV: &str = "PIMAX_SLAM";
-
-const DISPLAY_READY_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[repr(C)]
 pub struct PimaxHmd {
@@ -31,7 +27,7 @@ pub struct PimaxHmd {
     tracking: Arc<Tracking>,
     cameras: Option<Cameras>,
     stop: Arc<AtomicBool>,
-    usb_thread: Option<JoinHandle<()>>,
+    usb_threads: Option<UsbThreads>,
 }
 
 pub fn create(
@@ -54,32 +50,25 @@ pub fn create(
         tracking: tracking.clone(),
         cameras: None,
         stop: stop.clone(),
-        usb_thread: None,
+        usb_threads: None,
     });
     me.describe(serial);
 
-    // The USB thread reads the calibration first, then brings the panel up; the trackers have
-    // to exist before either the IMU or the cameras can feed them, so build them in between.
     let file_calibration = startup::calibration_from_file();
     let read_device_calibration = file_calibration.is_none();
-    let (events_tx, events_rx) = mpsc::sync_channel(2);
-    let deadline = Instant::now() + DISPLAY_READY_TIMEOUT;
-    me.usb_thread = Some(thread::spawn({
-        let tracking = tracking.clone();
-        let stop = stop.clone();
-        move || run_usb_thread(interfaces, tracking, stop, events_tx, read_device_calibration)
-    }));
-    let doc = file_calibration.or_else(|| startup::wait_for_calibration(&events_rx, deadline));
-
-    if !startup::wait_for_display(&events_rx, deadline) {
-        warn!(
-            "timed out after {DISPLAY_READY_TIMEOUT:?} waiting for the display to come up, continuing anyway"
-        );
-    }
+    let RunUsbThreadReturn {
+        usb_threads,
+        calibration,
+    } = run_usb_thread(interfaces, tracking.clone(), stop, read_device_calibration);
+    me.usb_threads = Some(usb_threads);
+    let doc = file_calibration.or_else(|| startup::store_and_parse_calibration(calibration?));
 
     let mut slam_up = false;
     if option_bool(SLAM_ENV, true) {
-        match doc.as_ref().and_then(|doc| startup::start_slam(&tracking, doc)) {
+        match doc
+            .as_ref()
+            .and_then(|doc| startup::start_slam(&tracking, doc))
+        {
             Some(slam) => {
                 let _ = tracking.slam.set(slam);
                 slam_up = true;
@@ -164,8 +153,8 @@ unsafe extern "C" fn pimax_destroy(xdev: *mut xrt_device) {
     let mut me = unsafe { Box::from_raw(xdev as *mut PimaxHmd) };
     drop(me.cameras.take());
     me.stop.store(true, Ordering::Relaxed);
-    if let Some(usb_thread) = me.usb_thread.take() {
-        let _ = usb_thread.join();
+    if let Some(usb_threads) = me.usb_threads.take() {
+        usb_threads.join();
     }
     drop(me);
 }

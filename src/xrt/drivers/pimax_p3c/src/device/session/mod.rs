@@ -2,10 +2,8 @@ mod command;
 mod eye_tracking;
 mod log;
 mod status;
-mod usb_thread;
+pub mod usb_thread;
 mod video;
-
-pub use usb_thread::{Event, run_usb_thread};
 
 use pimax_protocol::log::LogStream;
 use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream};

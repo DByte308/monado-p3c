@@ -4,24 +4,39 @@ use super::status::StatusSession;
 use super::{Interfaces, video};
 use crate::device::tracking::Tracking;
 
+use pimax_protocol::status::imu::{CONTROLLER_FORMAT, HMD_FORMAT};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::SyncSender;
 use std::thread;
-use pimax_protocol::status::imu::{CONTROLLER_FORMAT, HMD_FORMAT};
+use std::thread::JoinHandle;
 
-pub enum Event {
-    Calibration(Option<String>),
-    DisplayReady,
+pub struct RunUsbThreadReturn {
+    pub usb_threads: UsbThreads,
+    pub calibration: Option<String>,
+}
+
+pub struct UsbThreads {
+    log_thread: Option<JoinHandle<()>>,
+    status_thread: JoinHandle<()>,
+    usb_thread: JoinHandle<()>,
+}
+
+impl UsbThreads {
+    pub fn join(self) {
+        if let Some(log_thread) = self.log_thread {
+            log_thread.join().ok();
+        }
+        self.status_thread.join().ok();
+        self.usb_thread.join().ok();
+    }
 }
 
 pub fn run_usb_thread(
     interfaces: Interfaces,
     tracking: Arc<Tracking>,
     stop: Arc<AtomicBool>,
-    events: SyncSender<Event>,
     want_calibration: bool,
-) {
+) -> RunUsbThreadReturn {
     let Interfaces {
         cmd,
         mut hmd_status_stream,
@@ -39,17 +54,19 @@ pub fn run_usb_thread(
     });
 
     let mut session = CommandSession::new(cmd, tracking.clone(), stop.clone());
-    if want_calibration {
-        let _ = events.send(Event::Calibration(session.read_calibration()));
-    }
+    let calibration = want_calibration
+        .then(|| session.read_calibration())
+        .flatten();
     if let Err(e) = session.start_video(video::refresh_hz()) {
         error!("video bring-up failed: {e}");
     }
     if let Err(e) = session.activate_eye_tracker() {
         warn!("eye tracking enable failed {e}")
     }
-    let (hmd, controller_left, controller_right) = session.read_imu_config()
-        .unwrap_or((HMD_FORMAT, CONTROLLER_FORMAT, CONTROLLER_FORMAT));
+    let (hmd, controller_left, controller_right) =
+        session
+            .read_imu_config()
+            .unwrap_or((HMD_FORMAT, CONTROLLER_FORMAT, CONTROLLER_FORMAT));
     hmd_status_stream.set_format(hmd);
     controller_status_stream
         .as_mut()
@@ -66,12 +83,16 @@ pub fn run_usb_thread(
         }
     });
 
-    let _ = events.send(Event::DisplayReady);
-    if let Err(e) = session.run() {
-        error!("device dropped, restart Monado to reconnect: {e}");
-    }
-    let _ = status_thread.join();
-    if let Some(log_thread) = log_thread {
-        let _ = log_thread.join();
+    let usb_thread = thread::spawn(move || {
+        if let Err(e) = session.run() {
+            error!("device dropped, restart Monado to reconnect: {e}");
+        }
+    });
+
+    let threads = UsbThreads { log_thread, status_thread, usb_thread };
+
+    RunUsbThreadReturn {
+        usb_threads: threads,
+        calibration,
     }
 }

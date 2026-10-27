@@ -3,7 +3,6 @@ use crate::device::camera::Cameras;
 use crate::device::constellation::led_model::{self, LedModel};
 use crate::device::constellation::{BLOB_DUMP_ENV, Constellation, Hand};
 use crate::device::controller::PimaxController;
-use crate::device::session::Event;
 use crate::device::slam::Slam;
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
@@ -11,8 +10,6 @@ use crate::util::option_str;
 use crate::xrt::{xrt_device, xrt_prober, xrt_tracking_origin};
 use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
-use std::time::Instant;
 
 // TODO: Should probably be based on serial to distinguish multiple pimax headsets
 const SLAM_CALIBRATION_FILE: &str = "slam_calibration.xml";
@@ -29,47 +26,16 @@ pub fn calibration_from_file() -> Option<SlamCalibration> {
     }
 }
 
-pub fn wait_for_calibration(
-    events: &Receiver<Event>,
-    deadline: Instant,
-) -> Option<SlamCalibration> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    match events.recv_timeout(remaining) {
-        Ok(Event::Calibration(c)) => {
-            if let Some(calibration_doc) = &c {
-                if let Err(e) = write_config_file(SLAM_CALIBRATION_FILE, calibration_doc.as_bytes())
-                {
-                    warn!("Failed to store slam_calibration.xml: {:?}", e);
-                };
-            };
+pub fn store_and_parse_calibration(calibration_doc: String) -> Option<SlamCalibration> {
+    if let Err(e) = write_config_file(SLAM_CALIBRATION_FILE, calibration_doc.as_bytes()) {
+        warn!("Failed to store slam_calibration.xml: {:?}", e);
+    };
 
-            c.map_or(None, |xml| {
-                SlamCalibration::parse_xml(&xml)
-                    .inspect_err(|e| {
-                        error!("Failed to parse slam calibration document: {:?}", e);
-                    })
-                    .ok()
-            })
-        }
-        // Can't happen before the calibration event, but don't wedge if it does.
-        Ok(Event::DisplayReady) => None,
-        Err(_) => {
-            warn!("timed out waiting for the calibration document");
-            None
-        }
-    }
-}
-
-/// Monado must not try to grab the display before the bring-up ladder has run once.
-pub fn wait_for_display(events: &Receiver<Event>, deadline: Instant) -> bool {
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match events.recv_timeout(remaining) {
-            Ok(Event::DisplayReady) => return true,
-            Ok(Event::Calibration(_)) => continue,
-            Err(_) => return false,
-        }
-    }
+    SlamCalibration::parse_xml(&calibration_doc)
+        .inspect_err(|e| {
+            warn!("Failed to parse slam calibration document: {:?}", e);
+        })
+        .ok()
 }
 
 pub fn start_slam(tracking: &Tracking, doc: &SlamCalibration) -> Option<Slam> {
