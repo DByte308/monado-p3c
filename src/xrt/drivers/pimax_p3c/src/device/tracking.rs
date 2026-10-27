@@ -1,6 +1,6 @@
-use crate::device::camera_settings::CameraSettings;
+use crate::device::camera::camera_settings::CameraSettings;
+use crate::device::camera::frame::Graph;
 use crate::device::constellation::{Constellation, Hand};
-use crate::device::frame::Graph;
 use crate::device::hmd::distortion::PIMAX_DEVICE_CONFIG;
 use crate::device::slam::Slam;
 use crate::xrt::skew_tracker::SkewTracker;

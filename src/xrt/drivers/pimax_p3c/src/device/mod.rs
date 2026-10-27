@@ -1,9 +1,6 @@
-mod auto_exposure;
 pub mod camera;
-mod camera_settings;
 mod constellation;
 mod controller;
-mod frame;
 mod hmd;
 mod math;
 pub mod session;

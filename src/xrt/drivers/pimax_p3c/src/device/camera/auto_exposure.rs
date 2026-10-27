@@ -1,4 +1,4 @@
-use crate::device::camera_settings::CameraSettings;
+use crate::device::camera::camera_settings::CameraSettings;
 
 /// Must match the blob detector's pixel threshold.
 pub const IR_LIT: u8 = 0x50;

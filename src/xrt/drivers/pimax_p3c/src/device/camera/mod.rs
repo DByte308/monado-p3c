@@ -1,10 +1,13 @@
 mod exposure;
+pub mod camera_settings;
+mod auto_exposure;
+pub mod frame;
 
-use crate::device::frame::FrameRef;
 use crate::device::tracking::Tracking;
 use crate::util::now_ns;
 use crate::xrt::*;
 use exposure::{IrAutoExposure, VisualAutoExposure};
+use frame::FrameRef;
 use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
 
 use std::ffi::{CStr, c_char, c_void};

@@ -1,6 +1,6 @@
-use crate::device::auto_exposure;
-use crate::device::camera_settings::CameraSettings;
-use crate::device::frame::FrameRef;
+use crate::device::camera::auto_exposure;
+use crate::device::camera::camera_settings::CameraSettings;
+use crate::device::camera::frame::FrameRef;
 use crate::device::tracking::Tracking;
 use crate::xrt::*;
 use pimax_protocol::camera::{FrameHeader, N_CAMS};
