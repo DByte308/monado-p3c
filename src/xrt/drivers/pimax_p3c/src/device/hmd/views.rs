@@ -1,5 +1,5 @@
 use super::{PimaxHmd, PimaxP3CHmdDisplay};
-use crate::config::get_config_file;
+use crate::config;
 use crate::device::hmd::distortion::{
     PIMAX_DEVICE_CONFIG, PimaxDeviceConfigDisplay, pimax_compute_distortion, view_fov,
 };
@@ -17,14 +17,11 @@ pub unsafe fn setup_views(me: &mut PimaxHmd, hmd_identifier: PimaxP3CHmdDisplay)
         PimaxP3CHmdDisplay::CrystalSuperUltrawide => "Pimax P3C10 Ultrawide.json",
         PimaxP3CHmdDisplay::CrystalSuperOLED => "Pimax P3C10 Micro-OLED.json",
     };
-    PIMAX_DEVICE_CONFIG
-        .set(
-            get_config_file(config_name)
-                .map(|file| serde_json::from_str(file.as_str()))
-                .unwrap()
-                .unwrap(),
-        )
-        .ok();
+    let device_config = config::read(format!("displays/{config_name}"))
+        .map_err(|e| e.to_string())
+        .and_then(|json| serde_json::from_str(&json).map_err(|e| format!("{config_name}: {e}")))
+        .unwrap_or_else(|e| panic!("display config: {e}"));
+    PIMAX_DEVICE_CONFIG.set(device_config).ok();
 
     let PimaxDeviceConfigDisplay {
         native_width,

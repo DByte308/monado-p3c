@@ -61,7 +61,7 @@ pub fn create(
     });
     me.describe(serial);
 
-    let file_calibration = startup::calibration_from_file();
+    let file_calibration = startup::calibration_from_file(serial);
     let read_device_calibration = file_calibration.is_none();
     let RunUsbThreadReturn {
         usb_threads,
@@ -69,7 +69,7 @@ pub fn create(
         hmd_identifier,
     } = run_usb_thread(interfaces, tracking.clone(), stop, read_device_calibration);
     me.usb_threads = Some(usb_threads);
-    let doc = file_calibration.or_else(|| startup::store_and_parse_calibration(calibration?));
+    let doc = file_calibration.or_else(|| startup::store_and_parse_calibration(serial, calibration?));
 
     let mut slam_up = false;
     if option_bool(SLAM_ENV, true) {

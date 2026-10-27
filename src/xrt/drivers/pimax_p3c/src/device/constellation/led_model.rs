@@ -1,11 +1,9 @@
-use crate::config::get_config_path;
-use crate::util::option_str;
+use super::Hand;
+use crate::config;
 use crate::xrt;
 use crate::xrt::*;
 use serde::Deserialize;
 
-pub const LEFT_ENV: &str = "PIMAX_LED_MODEL_LEFT";
-pub const RIGHT_ENV: &str = "PIMAX_LED_MODEL_RIGHT";
 
 #[derive(Deserialize)]
 struct LedModelFile {
@@ -85,18 +83,21 @@ impl LedModel {
         })
     }
 
-    pub fn from_env(env: &str) -> Option<Self> {
-        let path = option_str(env).map_or_else(|| get_config_path(&format!("{env}.json")), Into::into);
-        let parsed = std::fs::read_to_string(&path)
+    pub fn load(hand: Hand) -> Option<Self> {
+        let file = match hand {
+            Hand::Left => "controllers/left.json",
+            Hand::Right => "controllers/right.json",
+        };
+        let parsed = config::read(file)
             .map_err(|e| e.to_string())
-            .and_then(|json| Self::from_json(&json));
+            .and_then(|json| Self::from_json(&json).map_err(|e| format!("{file}: {e}")));
         match parsed {
             Ok(model) => {
-                info!("{env}={path:?}: {} LEDs", model.leds.len());
+                info!("{file}: {} LEDs", model.leds.len());
                 Some(model)
             }
             Err(e) => {
-                warn!("{env}={path:?}: {e}; no controller on that side");
+                warn!("{e}; no controller on that side");
                 None
             }
         }

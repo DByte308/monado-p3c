@@ -1,28 +1,41 @@
-use std::{env, fs, io};
-use std::path::PathBuf;
+use crate::xrt::u_file_get_config_dir;
+use std::ffi::{CStr, c_char};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::{fs, io};
 
-static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| get_config_dir());
-fn get_config_dir() -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| env::home_dir().map(|path| path.join(".config")))
-        .unwrap()
-        .join("pimax")
+const SUBDIR: &str = "pimax_p3c";
+
+static CONFIG_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    let mut buf = [0 as c_char; 4096];
+    let len = unsafe { u_file_get_config_dir(buf.as_mut_ptr(), buf.len()) };
+    if len <= 0 || len as usize >= buf.len() {
+        return None;
+    }
+    let dir = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().ok()?;
+    Some(Path::new(dir).join(SUBDIR))
+});
+
+pub fn path(relative: impl AsRef<Path>) -> io::Result<PathBuf> {
+    CONFIG_DIR
+        .as_ref()
+        .map(|dir| dir.join(relative))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no config directory"))
 }
 
-pub fn get_config_path(name: &str) -> PathBuf {
-    CONFIG_DIR.join(name)
-}
-pub fn get_config_file(name: &str) -> Option<String> {
-    fs::read(CONFIG_DIR.join(name))
-        .ok()
-        .map(String::from_utf8)
-        .map(Result::ok)
-        .unwrap_or(None)
+fn with_path(path: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
-pub fn write_config_file(name: &str, contents: &[u8]) -> io::Result<()> {
-    fs::write(CONFIG_DIR.join(name), contents)
+pub fn read(relative: impl AsRef<Path>) -> io::Result<String> {
+    let path = path(relative)?;
+    fs::read_to_string(&path).map_err(|e| with_path(&path, e))
+}
+
+pub fn write(relative: impl AsRef<Path>, contents: &[u8]) -> io::Result<()> {
+    let path = path(relative)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| with_path(parent, e))?;
+    }
+    fs::write(&path, contents).map_err(|e| with_path(&path, e))
 }
