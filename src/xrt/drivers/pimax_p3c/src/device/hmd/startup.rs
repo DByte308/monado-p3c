@@ -7,7 +7,7 @@ use crate::device::session::Event;
 use crate::device::slam::Slam;
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
-use crate::util::{option_bool, option_str};
+use crate::util::option_str;
 use crate::xrt::{xrt_device, xrt_prober, xrt_tracking_origin};
 use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
@@ -75,10 +75,7 @@ pub fn wait_for_display(events: &Receiver<Event>, deadline: Instant) -> bool {
 pub fn start_slam(tracking: &Tracking, doc: &SlamCalibration) -> Option<Slam> {
     let calib = calibration::to_slam_calibration(doc);
     let slam = Slam::create(tracking.graph.as_ptr(), calib)?;
-    info!(
-        "SLAM tracker up with {} cameras",
-        slam.cam_sinks().len()
-    );
+    info!("SLAM tracker up with {} cameras", slam.cam_sinks().len());
     Some(slam)
 }
 

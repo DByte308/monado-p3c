@@ -13,23 +13,8 @@ use pimax_protocol::status::stream::StatusStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// While the headset's stream is quiet, bounds how late the controllers' stream and `stop`
-/// are looked at.
 const HMD_POLL_MS: i32 = 2;
 const CONTROLLER_BURST: usize = 256;
-
-/// Measured by hand at rest on 2026-09-13, in the wire frame. The constellation tracker's
-/// fusion holds orientation between fixes, so an uncorrected bias shows as the controller
-/// slowly turning away from every fix.
-const CONTROLLER_GYRO_BIAS_DPS: [[f32; 3]; 2] = [[0.58, 0.17, 0.79], [-0.06, 1.43, -0.13]];
-
-fn subtract_bias(gyro_dps: [f32; 3], bias: [f32; 3]) -> [f32; 3] {
-    [
-        gyro_dps[0] - bias[0],
-        gyro_dps[1] - bias[1],
-        gyro_dps[2] - bias[2],
-    ]
-}
 
 pub(super) struct StatusSession {
     hmd_status_stream: HmdStatusStream,
@@ -130,12 +115,11 @@ impl Reports {
                     continue;
                 }
                 last_ns = sample_ns;
-                let gyro = subtract_bias(sample.gyro, CONTROLLER_GYRO_BIAS_DPS[hand as usize]);
                 constellation.push_controller_imu(
                     hand,
                     sample_ns,
                     sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2),
-                    gyro.map(|dps| dps.to_radians() as f64),
+                    sample.gyro.map(|dps| dps.to_radians() as f64),
                 );
             }
         }
