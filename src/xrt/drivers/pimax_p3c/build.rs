@@ -134,7 +134,7 @@ fn main() {
         .allowlist_function("m_relation_chain_.*")
         .allowlist_function("os_monotonic_get_ns")
         .allowlist_function("u_log")
-        .allowlist_function("debug_get_log_option")
+        .allowlist_function("debug_get_(bool_|num_|log_)?option")
         .allowlist_function("os_hid_(read|write|destroy)")
         .allowlist_function("steamvr_lh_create_devices")
         .allowlist_function("udcap_create_devices")

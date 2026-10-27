@@ -1,6 +1,6 @@
 use super::command::CommandSession;
 use super::{DEFAULT_REFRESH_HZ, REFRESH_HZ_ENV};
-use crate::util::env_or;
+use crate::util::option_num;
 use pimax_protocol::Error;
 use pimax_protocol::cmd::get_video_ctrl_info::CmdGetVideoCtrlInfo;
 use pimax_protocol::cmd::video_ctrl::{CmdVideoCtrl, GpuType};
@@ -8,11 +8,10 @@ use std::thread::sleep;
 
 use std::time::{Duration, Instant};
 
-/// So a slider drag sends at most a couple of requests a second.
 const CAMERA_SETTINGS_INTERVAL: Duration = Duration::from_millis(500);
 
 pub fn refresh_hz() -> u8 {
-    env_or(REFRESH_HZ_ENV, DEFAULT_REFRESH_HZ)
+    option_num(REFRESH_HZ_ENV, DEFAULT_REFRESH_HZ.into()) as u8
 }
 
 impl CommandSession {

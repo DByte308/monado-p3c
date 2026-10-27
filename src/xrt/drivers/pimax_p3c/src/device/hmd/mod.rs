@@ -6,7 +6,7 @@ use crate::device::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 use crate::device::camera::Cameras;
 use crate::device::session::{Interfaces, run_usb_thread};
 use crate::device::tracking::Tracking;
-use crate::util::set_str;
+use crate::util::{option_bool, set_str};
 use crate::xrt::*;
 
 use crate::device::hmd::distortion::PIMAX_DEVICE_CONFIG;
@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+const SLAM_ENV: &str = "PIMAX_SLAM";
 
 const DISPLAY_READY_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -76,7 +78,7 @@ pub fn create(
     }
 
     let mut slam_up = false;
-    if startup::slam_wanted() {
+    if option_bool(SLAM_ENV, true) {
         match doc.as_ref().and_then(|doc| startup::start_slam(&tracking, doc)) {
             Some(slam) => {
                 let _ = tracking.slam.set(slam);

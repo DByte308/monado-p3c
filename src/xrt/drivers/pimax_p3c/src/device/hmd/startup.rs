@@ -7,21 +7,15 @@ use crate::device::session::Event;
 use crate::device::slam::Slam;
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
-use crate::util::env_flag;
+use crate::util::{option_bool, option_str};
 use crate::xrt::{xrt_device, xrt_prober, xrt_tracking_origin};
 use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
-const SLAM_ENV: &str = "PIMAX_SLAM";
-
 // TODO: Should probably be based on serial to distinguish multiple pimax headsets
 const SLAM_CALIBRATION_FILE: &str = "slam_calibration.xml";
-
-pub fn slam_wanted() -> bool {
-    env_flag(SLAM_ENV, true)
-}
 
 pub fn calibration_from_file() -> Option<SlamCalibration> {
     let file = get_config_file(SLAM_CALIBRATION_FILE)?;
@@ -93,7 +87,7 @@ fn start_constellation(tracking: &Arc<Tracking>, doc: &SlamCalibration) -> Optio
         LedModel::from_env(led_model::LEFT_ENV),
         LedModel::from_env(led_model::RIGHT_ENV),
     ];
-    if models.iter().all(Option::is_none) && std::env::var_os(BLOB_DUMP_ENV).is_none() {
+    if models.iter().all(Option::is_none) && option_str(BLOB_DUMP_ENV).is_none() {
         return None;
     }
     let cams = pimax_protocol::camera::N_CAMS;

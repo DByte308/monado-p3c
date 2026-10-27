@@ -1,5 +1,6 @@
 use crate::config::get_config_path;
 use crate::device::math;
+use crate::util::option_str;
 use crate::xrt::*;
 use serde::Deserialize;
 
@@ -85,10 +86,7 @@ impl LedModel {
     }
 
     pub fn from_env(env: &str) -> Option<Self> {
-        let path = std::env::var(env)
-            .ok()
-            .map(|e| e.into())
-            .unwrap_or(get_config_path(&format!("{env}.json")));
+        let path = option_str(env).map_or_else(|| get_config_path(&format!("{env}.json")), Into::into);
         let parsed = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|json| Self::from_json(&json));

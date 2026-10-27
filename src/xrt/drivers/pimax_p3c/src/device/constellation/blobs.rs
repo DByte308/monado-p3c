@@ -1,3 +1,4 @@
+use crate::util::option_str;
 use crate::xrt::*;
 
 use std::fs::File;
@@ -18,7 +19,7 @@ const MAX_BLOB_WIDTH_PX: u16 = 50;
 pub type DumpFile = Arc<Mutex<BufWriter<File>>>;
 
 pub fn open_dump() -> Option<DumpFile> {
-    let path = std::env::var(BLOB_DUMP_ENV).ok()?;
+    let path = option_str(BLOB_DUMP_ENV)?;
     match File::create(&path) {
         Ok(file) => {
             let mut w = BufWriter::new(file);

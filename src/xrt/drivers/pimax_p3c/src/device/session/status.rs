@@ -93,7 +93,7 @@ impl Reports {
         let gyro_rad_s = to_headset_frame_vec(sample.gyro.map(|dps| dps.to_radians()).into());
 
         if let Some(tracking) = self.tracking.slam.get() {
-            tracking.push_imu(create_xrt_imu_sample(host_ns, accel_m_s2, gyro_rad_s));
+            tracking.push_imu(create_xrt_imu_sample(host_ns, accel_m_s2.into(), gyro_rad_s.into()));
         }
 
         *self.tracking.hmd_status.lock().unwrap() = Some(Latest {

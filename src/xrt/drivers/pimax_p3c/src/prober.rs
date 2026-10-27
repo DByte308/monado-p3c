@@ -66,7 +66,7 @@ fn destroy(mut xdev: *mut xrt_device) {
 #[cfg(monado_driver = "steamvr_lighthouse")]
 mod lighthouse {
     use super::{destroy, is_usb};
-    use crate::util::env_flag;
+    use crate::util::option_bool;
     use crate::xrt::{
         VALVE_VID, VIVE_WATCHMAN_DONGLE, VIVE_WATCHMAN_DONGLE_GEN2, steamvr_lh_create_devices,
         xrt_device, xrt_device_name, xrt_device_type, xrt_prober, xrt_prober_device, xrt_result,
@@ -85,7 +85,7 @@ mod lighthouse {
         devices: &[*mut xrt_prober_device],
         cap: usize,
     ) -> Vec<*mut xrt_device> {
-        if !env_flag("PIMAX_LIGHTHOUSE", true) || !watchman_dongle_present(devices) {
+        if !option_bool("PIMAX_LIGHTHOUSE", true) || !watchman_dongle_present(devices) {
             return Vec::new();
         }
         let mut xsysd = Box::<xrt_system_devices>::default();
