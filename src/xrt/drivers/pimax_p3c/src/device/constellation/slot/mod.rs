@@ -60,7 +60,7 @@ impl Slot {
         Some(slot)
     }
 
-    pub fn push_imu(&self, timestamp_ns: i64, accel_m_s2: [f32; 3], gyro_rad_s: [f32; 3]) {
+    pub fn push_imu(&self, timestamp_ns: i64, accel_m_s2: [f64; 3], gyro_rad_s: [f64; 3]) {
         let sink = self.imu_sink.load(Ordering::Acquire);
         if !sink.is_null() {
             let mut sample = create_xrt_imu_sample(timestamp_ns, accel_m_s2.into(), gyro_rad_s.into());

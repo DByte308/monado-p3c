@@ -10,8 +10,8 @@ pub const IMU_HZ: f64 = 500.0;
 const ACCEL_BIAS_STD: f64 = 0.001;
 const GYRO_BIAS_STD: f64 = 0.0001;
 
-pub fn to_headset_frame_vec(v: xrt_vec3) -> xrt_vec3 {
-    xrt_vec3 { x: -v.x, y: v.y, z: -v.z }
+pub fn to_headset_frame_vec(v: xrt_vec3_f64) -> xrt_vec3_f64 {
+    xrt_vec3_f64 { x: -v.x, y: v.y, z: -v.z }
 }
 
 /// Camera timestamps carry `delta` to land on the IMU timeline. Nanoseconds.

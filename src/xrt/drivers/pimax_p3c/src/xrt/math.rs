@@ -39,3 +39,13 @@ impl From<[f32; 3]> for xrt_vec3_f64 {
         }
     }
 }
+
+impl From<[f64; 3]> for xrt_vec3_f64 {
+    fn from(value: [f64; 3]) -> Self {
+        Self {
+            x: value[0],
+            y: value[1],
+            z: value[2],
+        }
+    }
+}

@@ -136,7 +136,7 @@ impl Constellation {
         self.slots[hand as usize].as_ref()?.get_pose(when_ns)
     }
 
-    pub fn push_controller_imu(&self, hand: Hand, timestamp_ns: i64, accel_m_s2: [f32; 3], gyro_rad_s: [f32; 3]) {
+    pub fn push_controller_imu(&self, hand: Hand, timestamp_ns: i64, accel_m_s2: [f64; 3], gyro_rad_s: [f64; 3]) {
         if let Some(slot) = &self.slots[hand as usize] {
             slot.push_imu(timestamp_ns, accel_m_s2, gyro_rad_s);
         }

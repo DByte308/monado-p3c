@@ -140,6 +140,7 @@ fn main() {
         .allowlist_function("udcap_create_devices")
 
         .allowlist_var("XRT_.*")
+        .allowlist_var("MATH_GRAVITY_M_S2")
         .allowlist_var("PIMAX_.*")
         .allowlist_var("VALVE_VID")
         .allowlist_var("VIVE_WATCHMAN_DONGLE.*")

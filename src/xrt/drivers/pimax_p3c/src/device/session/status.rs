@@ -2,6 +2,7 @@ use crate::device::constellation::Hand;
 use crate::device::slam::calibration::to_headset_frame_vec;
 use crate::device::tracking::{Latest, Tracking};
 use crate::util::{create_xrt_imu_sample, now_ns};
+use crate::xrt::MATH_GRAVITY_M_S2;
 use pimax_protocol::status::controller::ControllerStatus;
 use pimax_protocol::status::hmd::HmdStatus;
 use pimax_protocol::{ControllerStatusStream, Error, HmdStatusStream, ImuPoll};
@@ -17,7 +18,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const HMD_POLL_MS: i32 = 2;
 const CONTROLLER_BURST: usize = 256;
 
-const GRAVITY_M_S2: f32 = 9.80665;
 /// Measured by hand at rest on 2026-09-13, in the wire frame. The constellation tracker's
 /// fusion holds orientation between fixes, so an uncorrected bias shows as the controller
 /// slowly turning away from every fix.
@@ -89,7 +89,7 @@ impl Reports {
             .unwrap()
             .observe(device_ns, now_ns());
 
-        let accel_m_s2 = to_headset_frame_vec(sample.accel.map(|g| g * GRAVITY_M_S2).into());
+        let accel_m_s2 = to_headset_frame_vec(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2).into());
         let gyro_rad_s = to_headset_frame_vec(sample.gyro.map(|dps| dps.to_radians()).into());
 
         if let Some(tracking) = self.tracking.slam.get() {
@@ -134,8 +134,8 @@ impl Reports {
                 constellation.push_controller_imu(
                     hand,
                     sample_ns,
-                    sample.accel.map(|g| g * GRAVITY_M_S2),
-                    gyro.map(|dps| dps.to_radians()),
+                    sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2),
+                    gyro.map(|dps| dps.to_radians() as f64),
                 );
             }
         }
