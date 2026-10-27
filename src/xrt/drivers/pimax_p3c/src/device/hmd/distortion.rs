@@ -1,11 +1,10 @@
-use crate::config::get_config_file;
 use crate::xrt::{
-    u_compute_distortion_rift_fov, u_rift_eye_profile, u_rift_panel, xrt_device, xrt_fov, xrt_pose, xrt_quat, xrt_result,
-    xrt_result_t, xrt_uv_triplet, xrt_vec2, xrt_vec3,
+    u_compute_distortion_rift_fov, u_rift_eye_profile, u_rift_panel, xrt_device, xrt_fov, xrt_pose,
+    xrt_quat, xrt_result, xrt_result_t, xrt_uv_triplet, xrt_vec2, xrt_vec3,
 };
 use serde::Deserialize;
 use std::f32::consts::PI;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 #[derive(Deserialize)]
 pub struct PimaxDeviceConfig {
@@ -17,12 +16,17 @@ pub struct PimaxDeviceConfig {
 }
 
 impl PimaxDeviceConfig {
-    /// `T_imu_display`, not its inverse: checked against the lighthouse faceplate's solved
-    /// position, this puts the eye centre about 10 cm behind it, the inverse in front.
     pub fn display_in_imu(&self) -> xrt_pose {
         let [x, y, z, w] = self.q_d2i;
         let [px, py, pz] = self.t_d2i;
-        xrt_pose { orientation: xrt_quat { x, y, z, w }, position: xrt_vec3 { x: px, y: py, z: pz } }
+        xrt_pose {
+            orientation: xrt_quat { x, y, z, w },
+            position: xrt_vec3 {
+                x: px,
+                y: py,
+                z: pz,
+            },
+        }
     }
 }
 
@@ -62,20 +66,26 @@ pub struct PimaxDeviceConfigLensDistortion {
     pub max_radius: f32,
 }
 
-pub static PIMAX_DEVICE_CONFIG: LazyLock<PimaxDeviceConfig> = LazyLock::new(|| {
-    get_config_file("pimax_config.json")
-        .map(|file| serde_json::from_str(file.as_str()))
-        .unwrap()
-        .unwrap()
-});
+pub static PIMAX_DEVICE_CONFIG: OnceLock<PimaxDeviceConfig> = OnceLock::new();
 
 fn rift_panel() -> u_rift_panel {
-    let PimaxDeviceConfigDisplay { h_size, v_size, native_width, native_height } = PIMAX_DEVICE_CONFIG.displays[0];
-    let lens = &PIMAX_DEVICE_CONFIG.lens[0];
+    let PimaxDeviceConfigDisplay {
+        h_size,
+        v_size,
+        native_width,
+        native_height,
+    } = PIMAX_DEVICE_CONFIG.get().unwrap().displays[0];
+    let lens = &PIMAX_DEVICE_CONFIG.get().unwrap().lens[0];
     u_rift_panel {
-        size_m: xrt_vec2 { x: h_size, y: v_size },
+        size_m: xrt_vec2 {
+            x: h_size,
+            y: v_size,
+        },
         eye_gap_m: 0.,
-        size_px: xrt_vec2 { x: native_width as f32, y: native_height as f32 },
+        size_px: xrt_vec2 {
+            x: native_width as f32,
+            y: native_height as f32,
+        },
         lens_center_separation_m: h_size / 2.,
         lens_center_from_panel_top: v_size / 2. + lens.v_center_off,
         lens_diameter_m: 0.,
@@ -83,7 +93,7 @@ fn rift_panel() -> u_rift_panel {
 }
 
 fn rift_eye_profile() -> u_rift_eye_profile {
-    let lens = &PIMAX_DEVICE_CONFIG.lens[0];
+    let lens = &PIMAX_DEVICE_CONFIG.get().unwrap().lens[0];
     let distortion = &lens.distortion_param;
     u_rift_eye_profile {
         eye_relief_m: 0.,
@@ -97,30 +107,57 @@ fn rift_eye_profile() -> u_rift_eye_profile {
 
 fn rift_distortion(fov: &xrt_fov, view: u32, u: f32, v: f32) -> xrt_uv_triplet {
     let mut out = xrt_uv_triplet::default();
-    unsafe { u_compute_distortion_rift_fov(&rift_panel(), &rift_eye_profile(), fov, view, u, v, &mut out) };
+    unsafe {
+        u_compute_distortion_rift_fov(
+            &rift_panel(),
+            &rift_eye_profile(),
+            fov,
+            view,
+            u,
+            v,
+            &mut out,
+        )
+    };
     out
 }
 
 fn seen_through_lens(u: f32, v: f32) -> xrt_vec2 {
     use std::f32::consts::FRAC_PI_4;
     // A ±45° view maps tan-angle -1..1 straight onto 0..1.
-    let unit = xrt_fov { angle_left: -FRAC_PI_4, angle_right: FRAC_PI_4, angle_up: FRAC_PI_4, angle_down: -FRAC_PI_4 };
+    let unit = xrt_fov {
+        angle_left: -FRAC_PI_4,
+        angle_right: FRAC_PI_4,
+        angle_up: FRAC_PI_4,
+        angle_down: -FRAC_PI_4,
+    };
     let g = rift_distortion(&unit, 1, u, v).g;
-    xrt_vec2 { x: 2. * g.x - 1., y: 2. * g.y - 1. }
+    xrt_vec2 {
+        x: 2. * g.x - 1.,
+        y: 2. * g.y - 1.,
+    }
 }
 
 pub fn view_fov(view: usize) -> xrt_fov {
-    let PimaxDeviceConfigDisplay { v_size, .. } = PIMAX_DEVICE_CONFIG.displays[0];
-    let lens_center_v = 0.5 + PIMAX_DEVICE_CONFIG.lens[0].v_center_off / v_size;
+    let PimaxDeviceConfigDisplay { v_size, .. } = PIMAX_DEVICE_CONFIG.get().unwrap().displays[0];
+    let lens_center_v = 0.5 + PIMAX_DEVICE_CONFIG.get().unwrap().lens[0].v_center_off / v_size;
 
     let base = seen_through_lens(1., lens_center_v).x.atan();
     let fix = 6. / 180. * PI * if view == 0 { 1. } else { -1. }; // render.eyes[].fov_fix_degree = 6 deg
     let (outward, inward) = ((base + fix).tan(), (base - fix).tan());
-    let (left, right) = if view == 0 { (outward, inward) } else { (inward, outward) };
+    let (left, right) = if view == 0 {
+        (outward, inward)
+    } else {
+        (inward, outward)
+    };
     // Vertical is symmetrised to the larger half, matching the Pimax runtime.
     // The strip below the optical axis is overfill.
     let vertical = seen_through_lens(0.5, 1.).y.atan();
-    xrt_fov { angle_left: -left.atan(), angle_right: right.atan(), angle_up: vertical, angle_down: -vertical }
+    xrt_fov {
+        angle_left: -left.atan(),
+        angle_right: right.atan(),
+        angle_up: vertical,
+        angle_down: -vertical,
+    }
 }
 
 pub unsafe extern "C" fn pimax_compute_distortion(

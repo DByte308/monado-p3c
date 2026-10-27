@@ -72,7 +72,7 @@ impl Tracking {
         unsafe {
             math_pose_transform(
                 &imu_pose,
-                &PIMAX_DEVICE_CONFIG.display_in_imu(),
+                &PIMAX_DEVICE_CONFIG.get().unwrap().display_in_imu(),
                 &mut relation.pose,
             )
         };

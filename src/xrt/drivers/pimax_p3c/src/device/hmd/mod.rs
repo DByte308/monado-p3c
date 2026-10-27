@@ -16,13 +16,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const SLAM_ENV: &str = "PIMAX_SLAM";
 
+#[derive(PartialEq, Clone, Copy)]
+pub enum PimaxP3CHmdDisplay {
+    DreamAir,
+    DreamAirSE,
+    CrystalLight,
+    CrystalSuper50PPD,
+    CrystalSuper57PPD,
+    CrystalSuperUltrawide,
+    CrystalSuperOLED,
+}
+
 #[repr(C)]
 pub struct PimaxHmd {
     base: xrt_device, // must be first
     hmd_parts: Box<xrt_hmd_parts>,
     inputs: Box<[xrt_input; 1]>,
     tracking_origin: Box<xrt_tracking_origin>,
-    cant: f32,
 
     tracking: Arc<Tracking>,
     cameras: Option<Cameras>,
@@ -44,9 +54,6 @@ pub fn create(
         hmd_parts: Box::new(unsafe { std::mem::zeroed() }),
         inputs: Box::new([unsafe { std::mem::zeroed() }]),
         tracking_origin: Box::new(unsafe { std::mem::zeroed() }),
-        cant: PIMAX_DEVICE_CONFIG.render.eyes[0]
-            .fov_fix_degree
-            .to_radians(),
         tracking: tracking.clone(),
         cameras: None,
         stop: stop.clone(),
@@ -59,6 +66,7 @@ pub fn create(
     let RunUsbThreadReturn {
         usb_threads,
         calibration,
+        hmd_identifier,
     } = run_usb_thread(interfaces, tracking.clone(), stop, read_device_calibration);
     me.usb_threads = Some(usb_threads);
     let doc = file_calibration.or_else(|| startup::store_and_parse_calibration(calibration?));
@@ -80,7 +88,7 @@ pub fn create(
         startup::start_controllers(me.base.tracking_origin, &tracking, doc, serial)
     });
     me.set_tracking_capabilities(slam_up);
-    unsafe { views::setup_views(&mut me) };
+    unsafe { views::setup_views(&mut me, hmd_identifier) };
 
     if slam_up || tracking.constellation.get().is_some() {
         me.cameras = startup::start_cameras(xp, &tracking, doc.as_ref());

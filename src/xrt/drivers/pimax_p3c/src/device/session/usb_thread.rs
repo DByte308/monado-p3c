@@ -1,3 +1,4 @@
+use std::cmp::PartialEq;
 use super::command::CommandSession;
 use super::log::LogSession;
 use super::status::StatusSession;
@@ -9,10 +10,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::thread::JoinHandle;
+use pimax_protocol::cmd::vision_sts::{CmdVisionSts1, SuperOpticalEngine};
+use crate::device::hmd::PimaxP3CHmdDisplay;
 
 pub struct RunUsbThreadReturn {
     pub usb_threads: UsbThreads,
     pub calibration: Option<String>,
+    pub hmd_identifier: PimaxP3CHmdDisplay,
 }
 
 pub struct UsbThreads {
@@ -43,6 +47,7 @@ pub fn run_usb_thread(
         mut controller_status_stream,
         mcu_log,
         panel_log,
+        mut hmd_identifier,
     } = interfaces;
 
     let log_thread = LogSession::new(mcu_log, panel_log, stop.clone()).map(|mut logs| {
@@ -72,6 +77,17 @@ pub fn run_usb_thread(
         .as_mut()
         .map(|s| s.set_format(controller_left, controller_right));
 
+    if hmd_identifier == PimaxP3CHmdDisplay::CrystalSuper50PPD {
+        if let Ok(crystal_super_type) = session.cmd.query(&CmdVisionSts1) {
+            hmd_identifier = match crystal_super_type {
+                SuperOpticalEngine::Ultrawide => PimaxP3CHmdDisplay::CrystalSuperUltrawide,
+                SuperOpticalEngine::Oled => PimaxP3CHmdDisplay::CrystalSuperOLED,
+                SuperOpticalEngine::Ppd50 => PimaxP3CHmdDisplay::CrystalSuper50PPD,
+                SuperOpticalEngine::Ppd57 => PimaxP3CHmdDisplay::CrystalSuper57PPD,
+            }
+        }
+    }
+
     let status_thread = thread::spawn({
         let (tracking, stop) = (tracking.clone(), stop.clone());
         move || {
@@ -94,5 +110,6 @@ pub fn run_usb_thread(
     RunUsbThreadReturn {
         usb_threads: threads,
         calibration,
+        hmd_identifier,
     }
 }

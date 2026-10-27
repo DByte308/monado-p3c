@@ -1,4 +1,5 @@
-use super::PimaxHmd;
+use super::{PimaxHmd, PimaxP3CHmdDisplay};
+use crate::config::get_config_file;
 use crate::device::hmd::distortion::{
     PIMAX_DEVICE_CONFIG, PimaxDeviceConfigDisplay, pimax_compute_distortion, view_fov,
 };
@@ -6,12 +7,30 @@ use crate::xrt::*;
 
 const DISPLAY_REFRESH_HZ: u64 = 90;
 
-pub unsafe fn setup_views(me: &mut PimaxHmd) {
+pub unsafe fn setup_views(me: &mut PimaxHmd, hmd_identifier: PimaxP3CHmdDisplay) {
+    let config_name = match hmd_identifier {
+        PimaxP3CHmdDisplay::DreamAir => "Pimax K11.json",
+        PimaxP3CHmdDisplay::DreamAirSE => "Pimax K10.json",
+        PimaxP3CHmdDisplay::CrystalLight => "Pimax P3C9.json",
+        PimaxP3CHmdDisplay::CrystalSuper50PPD => "Pimax P3C10 50PPD QLED.json",
+        PimaxP3CHmdDisplay::CrystalSuper57PPD => "Pimax P3C10 57PPD QLED.json",
+        PimaxP3CHmdDisplay::CrystalSuperUltrawide => "Pimax P3C10 Ultrawide.json",
+        PimaxP3CHmdDisplay::CrystalSuperOLED => "Pimax P3C10 Micro-OLED.json",
+    };
+    PIMAX_DEVICE_CONFIG
+        .set(
+            get_config_file(config_name)
+                .map(|file| serde_json::from_str(file.as_str()))
+                .unwrap()
+                .unwrap(),
+        )
+        .ok();
+
     let PimaxDeviceConfigDisplay {
         native_width,
         native_height,
         ..
-    } = PIMAX_DEVICE_CONFIG.displays[0];
+    } = PIMAX_DEVICE_CONFIG.get().unwrap().displays[0];
 
     let hmd = &mut *me.hmd_parts;
     let eye_w = native_width / 2;
@@ -60,7 +79,7 @@ pub unsafe extern "C" fn pimax_get_view_poses(
 ) -> xrt_result_t {
     let me = unsafe { &*(xdev as *mut PimaxHmd) };
     let Some(ipd) = me.tracking.ipd_meters() else {
-        return xrt_result::XRT_ERROR_DEVICE_CREATION_FAILED
+        return xrt_result::XRT_ERROR_DEVICE_CREATION_FAILED;
     };
     let eye_relation = xrt_vec3 {
         x: ipd,
@@ -85,7 +104,11 @@ pub unsafe extern "C" fn pimax_get_view_poses(
     for (i, pose) in poses.iter_mut().enumerate().take(2) {
         // Rotation about +y: positive turns the left eye's forward vector (-z) towards -x.
         let outwards = if i == 0 { 1. } else { -1. };
-        let (sin, cos) = (me.cant / 2.).sin_cos();
+        let (sin, cos) = (PIMAX_DEVICE_CONFIG.get().unwrap().render.eyes[0]
+            .fov_fix_degree
+            .to_radians()
+            / 2.)
+            .sin_cos();
         pose.orientation = xrt_quat {
             x: 0.,
             y: outwards * sin,
