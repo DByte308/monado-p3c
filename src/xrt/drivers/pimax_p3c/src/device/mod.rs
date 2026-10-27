@@ -2,7 +2,6 @@ pub mod camera;
 mod constellation;
 mod controller;
 mod hmd;
-mod math;
 pub mod session;
 mod slam;
 mod tracking;

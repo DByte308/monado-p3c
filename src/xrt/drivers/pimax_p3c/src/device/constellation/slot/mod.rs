@@ -1,13 +1,13 @@
 mod pose;
 
 use crate::device::constellation::led_model::LedModel;
-use crate::device::math::{pose_transform_point, quat_rotate_vec3};
 use crate::util::create_xrt_imu_sample;
 use crate::xrt::*;
 
 use super::Hand;
 use pose::slot_get_tracked_pose;
 
+use crate::xrt::math::{pose_transform_point, quat_rotate_vec3};
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 

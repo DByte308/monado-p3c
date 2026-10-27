@@ -1,6 +1,6 @@
 use crate::config::get_config_path;
-use crate::device::math;
 use crate::util::option_str;
+use crate::xrt;
 use crate::xrt::*;
 use serde::Deserialize;
 
@@ -46,7 +46,7 @@ impl LedModel {
         }
         // The file is row-major while `xrt_matrix_4x4` is column-major.
         let column_major = std::array::from_fn(|i| file.imu_to_device[(i % 4) * 4 + i / 4]);
-        let imu_to_device = math::pose_from_isometry(xrt_matrix_4x4 { v: column_major });
+        let imu_to_device = xrt::math::pose_from_isometry(xrt_matrix_4x4 { v: column_major });
         let visibility_angle = file.visibility_angle_deg.to_radians();
 
         let leds = file

@@ -2,7 +2,6 @@ pub mod distortion;
 mod startup;
 mod views;
 
-use crate::device::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 use crate::device::camera::Cameras;
 use crate::device::session::{Interfaces, run_usb_thread};
 use crate::device::tracking::Tracking;
@@ -10,6 +9,7 @@ use crate::util::{option_bool, set_str};
 use crate::xrt::*;
 
 use crate::device::hmd::distortion::PIMAX_DEVICE_CONFIG;
+use crate::xrt::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
