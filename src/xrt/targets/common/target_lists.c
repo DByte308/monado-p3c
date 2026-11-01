@@ -107,10 +107,6 @@
 #endif
 #endif
 
-#ifdef XRT_BUILD_DRIVER_PIMAX_P3C
-#include "pimax_p3c/pimax_interface.h"
-#endif
-
 
 /*!
  * Builders
@@ -139,6 +135,10 @@ xrt_builder_create_func_t target_builder_list[] = {
 #ifdef XRT_BUILD_DRIVER_PSVR2
     t_builder_psvr2_create,
 #endif // XRT_BUILD_DRIVER_PSVR2
+
+#ifdef T_BUILDER_PIMAX_P3C // Before the lighthouse builders, it also creates lighthouse devices.
+    t_builder_pimax_p3c_create,
+#endif // T_BUILDER_PIMAX_P3C
 
 #ifdef T_BUILDER_RGB_TRACKING
     t_builder_rgb_tracking_create,
@@ -222,13 +222,6 @@ struct xrt_prober_entry target_entry_list[] = {
 #ifdef XRT_BUILD_DRIVER_HDK
     {HDK_VID, HDK_PID, hdk_found, "OSVR HDK", "osvr"},
 #endif // XRT_BUILD_DRIVER_HDK
-
-#ifdef XRT_BUILD_DRIVER_PIMAX_P3C
-    {PIMAX_VID, PIMAX_HID_PID_P3C10, pimax_found, "Pimax Crystal Super", "pimax_p3c"},
-    {PIMAX_VID, PIMAX_HID_PID_P3C9, pimax_found, "Pimax Crystal Light", "pimax_p3c"},
-    {PIMAX_VID, PIMAX_HID_PID_K10, pimax_found, "Pimax Dream Air SE", "pimax_p3c"},
-    {PIMAX_VID, PIMAX_HID_PID_K11, pimax_found, "Pimax Dream Air", "pimax_p3c"},
-#endif // XRT_BUILD_DRIVER_PIMAX_P3C
 
     {0x0000, 0x0000, NULL, NULL, NULL}, // Terminate
 };

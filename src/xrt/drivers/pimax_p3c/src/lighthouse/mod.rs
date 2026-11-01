@@ -1,5 +1,5 @@
 use crate::config;
-use crate::prober::{destroy, is_usb};
+use crate::builder::{destroy, is_usb};
 use crate::util::option_bool;
 use crate::xrt::math::XRT_POSE_IDENTITY;
 use crate::xrt::{

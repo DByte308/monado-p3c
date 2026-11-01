@@ -3,7 +3,7 @@ mod logging;
 pub mod device;
 pub mod config;
 pub mod xrt;
-mod prober;
+mod builder;
 mod util;
 
 #[cfg(monado_driver = "steamvr_lighthouse")]

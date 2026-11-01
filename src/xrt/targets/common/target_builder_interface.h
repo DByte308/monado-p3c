@@ -43,6 +43,10 @@ extern "C" {
 #define T_BUILDER_QWERTY
 #endif
 
+#if defined(XRT_BUILD_DRIVER_PIMAX_P3C) || defined(XRT_DOXYGEN)
+#define T_BUILDER_PIMAX_P3C
+#endif
+
 #if defined(XRT_BUILD_DRIVER_PSVR2) || defined(XRT_DOXYGEN)
 #define T_BUILDER_PSVR2
 #endif
@@ -108,6 +112,14 @@ t_builder_lighthouse_create(void);
  */
 struct xrt_builder *
 t_builder_north_star_create(void);
+#endif
+
+#ifdef T_BUILDER_PIMAX_P3C
+/*!
+ * The Pimax P3C (Crystal Super/Light, Dream Air/SE) driver builder.
+ */
+struct xrt_builder *
+t_builder_pimax_p3c_create(void);
 #endif
 
 #ifdef T_BUILDER_PSVR2

@@ -89,6 +89,7 @@ fn main() {
         src.join("src/xrt/auxiliary"),
         src.join("src/xrt/tracking"),
         src.join("src/xrt/drivers"),
+        src.join("src/xrt/targets/helpers"),
         config_inc,
         manifest.clone(),
     ];
@@ -110,6 +111,7 @@ fn main() {
         .allowlist_type("t_constellation_.*")
         .allowlist_type("t_blob.*")
         .allowlist_type("t_rift_blobwatch_.*")
+        .allowlist_type("t_builder.*")
         .allowlist_type("u_sink_debug")
         .allowlist_type("u_var_draggable_u16")
         .allowlist_type("os_hid_device")
@@ -124,6 +126,8 @@ fn main() {
         .allowlist_function("t_slam_.*")
         .allowlist_function("u_frame_.*")
         .allowlist_function("u_device_.*")
+        .allowlist_function("u_system_devices_get_ht_device_.*")
+        .allowlist_function("t_builder_open_system_static_roles")
         .allowlist_function("u_distortion_mesh_.*")
         .allowlist_function("u_compute_distortion_rift_fov")
         .allowlist_function("u_var_.*")

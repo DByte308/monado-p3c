@@ -22,6 +22,8 @@
 #include "os/os_hid.h"
 
 #include "pimax_interface.h"
+#include "util/u_system_helpers.h"
+#include "target_builder_helpers.h"
 
 #include "tracking/t_tracking.h"
 #include "util/u_frame.h"
