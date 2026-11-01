@@ -1,7 +1,6 @@
 use super::command::CommandSession;
 use pimax_protocol::Error;
 use pimax_protocol::cmd::eye_track_enable::CmdEyeTrackEnable;
-use pimax_protocol::cmd::video_ctrl::CmdVideoCtrl;
 use pimax_protocol::cmd::visor_ctl::CmdVisorCtl;
 use pimax_protocol::cmd::visor_status::CmdVisorStatus;
 

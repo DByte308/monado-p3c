@@ -1,11 +1,10 @@
 use crate::prober::{destroy, is_usb};
-use crate::util::{option_bool, option_str};
+use crate::util::option_bool;
 use crate::xrt::math::XRT_POSE_IDENTITY;
 use crate::xrt::{
     VALVE_VID, VIVE_WATCHMAN_DONGLE, VIVE_WATCHMAN_DONGLE_GEN2, multi_create_tracking_override,
     steamvr_lh_create_devices, xrt_device, xrt_device_name, xrt_device_type, xrt_input_name,
-    xrt_pose, xrt_prober, xrt_prober_device, xrt_result, xrt_system_devices,
-    xrt_tracking_override_type,
+    xrt_prober, xrt_prober_device, xrt_result, xrt_system_devices, xrt_tracking_override_type,
 };
 use std::ffi::CStr;
 
@@ -80,14 +79,11 @@ fn apply_override(xdevs: &mut [*mut xrt_device], trackers: &[*mut xrt_device]) {
     let Some(tracker) = trackers
         .iter()
         .copied()
-        .find(|&t| {
-            unsafe {
-                (*t).device_type == xrt_device_type::XRT_DEVICE_TYPE_HMD
-            }
-        })
+        .find(|&t| unsafe { (*t).device_type == xrt_device_type::XRT_DEVICE_TYPE_HMD })
     else {
-        let found: Vec<_> = trackers.iter().map(|&t| {
-            unsafe {
+        let found: Vec<_> = trackers
+            .iter()
+            .map(|&t| unsafe {
                 format!(
                     "{} {:?} {:?}",
                     CStr::from_ptr((*t).serial.as_ptr())
@@ -96,8 +92,8 @@ fn apply_override(xdevs: &mut [*mut xrt_device], trackers: &[*mut xrt_device]) {
                     (*t).device_type,
                     (*(*t).tracking_origin).type_,
                 )
-            }
-        }).collect();
+            })
+            .collect();
         info!("no lighthouse faceplate found (have {found:?})");
         return;
     };

@@ -13,8 +13,6 @@ use crate::xrt::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const SLAM_ENV: &str = "PIMAX_SLAM";
-
 #[derive(PartialEq, Clone, Copy)]
 pub enum PimaxP3CHmdDisplay {
     DreamAir,
@@ -66,12 +64,13 @@ pub fn create(
         usb_threads,
         calibration,
         hmd_identifier,
+        lighthouse_plate,
     } = run_usb_thread(interfaces, tracking.clone(), stop, read_device_calibration);
     me.usb_threads = Some(usb_threads);
     let doc = file_calibration.or_else(|| startup::store_and_parse_calibration(serial, calibration?));
 
     let mut slam_up = false;
-    if option_bool(SLAM_ENV, true) {
+    if option_bool("PIMAX_SLAM", !lighthouse_plate) {
         match doc
             .as_ref()
             .and_then(|doc| startup::start_slam(&tracking, doc))
@@ -83,9 +82,13 @@ pub fn create(
             None => warn!("SLAM unavailable, tracking orientation only"),
         }
     }
-    let controllers = doc.as_ref().map_or_else(Vec::new, |doc| {
-        startup::start_controllers(me.base.tracking_origin, &tracking, doc, serial)
-    });
+    let controllers = if option_bool("PIMAX_CONSTELLATION", !lighthouse_plate) {
+        doc.as_ref().map_or_else(Vec::new, |doc| {
+            startup::start_controllers(me.base.tracking_origin, &tracking, doc, serial)
+        })
+    } else {
+        vec![]
+    };
     me.set_tracking_capabilities(slam_up);
     unsafe { views::setup_views(&mut me, hmd_identifier) };
 

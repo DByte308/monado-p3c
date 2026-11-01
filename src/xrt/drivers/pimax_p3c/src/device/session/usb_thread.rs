@@ -16,6 +16,7 @@ pub struct RunUsbThreadReturn {
     pub usb_threads: UsbThreads,
     pub calibration: Option<String>,
     pub hmd_identifier: PimaxP3CHmdDisplay,
+    pub lighthouse_plate: bool,
 }
 
 pub struct UsbThreads {
@@ -67,9 +68,11 @@ pub fn run_usb_thread(
     if let Err(e) = session.activate_eye_tracker() {
         warn!("eye tracking enable failed {e}")
     }
-    if let Err(e) = session.activate_lighthouse_pogo() {
-        warn!("lighthouse pogo enable failed {e}")
-    }
+    let lighthouse_plate = session.activate_lighthouse_pogo().unwrap_or_else(|e| {
+        warn!("lighthouse pogo enable failed {e}");
+        false
+    });
+
     let (hmd, controller_left, controller_right) =
         session
             .read_imu_config()
@@ -113,5 +116,6 @@ pub fn run_usb_thread(
         usb_threads: threads,
         calibration,
         hmd_identifier,
+        lighthouse_plate,
     }
 }
