@@ -37,6 +37,7 @@
 #include "xrt/xrt_system.h"
 #include "steamvr_lh/steamvr_lh_interface.h"
 #include "vive/vive_common.h"
+#include "multi_wrapper/multi.h"
 #endif
 #ifdef XRT_BUILD_DRIVER_UDCAP
 #include "udcap/udcap_interface.h"

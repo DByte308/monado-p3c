@@ -138,6 +138,7 @@ fn main() {
         .allowlist_function("debug_get_(bool_|num_|log_)?option")
         .allowlist_function("os_hid_(read|write|destroy)")
         .allowlist_function("steamvr_lh_create_devices")
+        .allowlist_function("multi_create_tracking_override")
         .allowlist_function("udcap_create_devices")
 
         .allowlist_var("XRT_.*")

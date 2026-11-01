@@ -5,3 +5,6 @@ pub mod config;
 pub mod xrt;
 mod prober;
 mod util;
+
+#[cfg(monado_driver = "steamvr_lighthouse")]
+mod lighthouse;

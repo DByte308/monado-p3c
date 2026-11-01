@@ -1,5 +1,5 @@
 mod command;
-mod eye_tracking;
+mod extras;
 mod log;
 mod status;
 pub mod usb_thread;

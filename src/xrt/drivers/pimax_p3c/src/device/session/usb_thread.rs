@@ -1,4 +1,3 @@
-use std::cmp::PartialEq;
 use super::command::CommandSession;
 use super::log::LogSession;
 use super::status::StatusSession;
@@ -67,6 +66,9 @@ pub fn run_usb_thread(
     }
     if let Err(e) = session.activate_eye_tracker() {
         warn!("eye tracking enable failed {e}")
+    }
+    if let Err(e) = session.activate_lighthouse_pogo() {
+        warn!("lighthouse pogo enable failed {e}")
     }
     let (hmd, controller_left, controller_right) =
         session

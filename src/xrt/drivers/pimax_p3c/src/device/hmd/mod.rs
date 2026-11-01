@@ -8,7 +8,6 @@ use crate::device::tracking::Tracking;
 use crate::util::{option_bool, set_str};
 use crate::xrt::*;
 
-use crate::device::hmd::distortion::PIMAX_DEVICE_CONFIG;
 use crate::device::session::usb_thread::{RunUsbThreadReturn, UsbThreads, run_usb_thread};
 use crate::xrt::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 use std::sync::Arc;
