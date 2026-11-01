@@ -61,17 +61,6 @@ fn serial_of(xdev: *mut xrt_device) -> String {
         .into_owned()
 }
 
-fn override_serials() -> Vec<String> {
-    option_str("PIMAX_LH_OVERRIDE")
-        .map(|s| {
-            s.split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn pose_input_name(tracker: *mut xrt_device) -> xrt_input_name {
     let dev = unsafe { &*tracker };
     let inputs = if dev.inputs.is_null() {
@@ -136,6 +125,7 @@ fn apply_override(xdevs: &mut [*mut xrt_device], trackers: &[*mut xrt_device]) {
     );
     // The wrapper owns the HMD from here on and destroys it along with itself.
     xdevs[hmd_idx] = wrapped;
+    unsafe { (*tracker).device_type = xrt_device_type::XRT_DEVICE_TYPE_UNKNOWN };
 }
 
 pub fn add_devices(
