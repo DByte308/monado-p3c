@@ -92,7 +92,7 @@ pub fn create(
     me.set_tracking_capabilities(slam_up);
     unsafe { views::setup_views(&mut me, hmd_identifier) };
 
-    if slam_up || tracking.constellation.get().is_some() {
+    if slam_up || !controllers.is_empty() {
         me.cameras = startup::start_cameras(xp, &tracking, doc.as_ref());
     }
 
