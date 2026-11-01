@@ -35,6 +35,11 @@ impl CommandSession {
             return Ok(());
         }
         self.camera_settings_checked = Instant::now();
+        if matches!(self.tracking.slam.get(), None)
+            && matches!(self.tracking.constellation.get(), None)
+        {
+            return Ok(());
+        }
         let settings = self.tracking.camera_settings.to_cmd();
         match self.cmd.query(&settings) {
             Ok(payload) => debug!(
