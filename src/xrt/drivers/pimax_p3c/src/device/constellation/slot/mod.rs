@@ -5,7 +5,6 @@ use crate::util::create_xrt_imu_sample;
 use crate::xrt::*;
 
 use super::Hand;
-use pose::slot_get_tracked_pose;
 
 use crate::xrt::math::{pose_transform_point, quat_rotate_vec3};
 use std::ptr;
@@ -14,7 +13,6 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 #[repr(C)]
 pub struct Slot {
     base: t_constellation_tracker_device,
-    source: t_constellation_tracker_tracking_source,
     tracker: *mut t_constellation_tracker,
     imu_sink: AtomicPtr<xrt_imu_sink>,
     t_imu_device: xrt_pose,
@@ -26,10 +24,6 @@ impl Slot {
     fn new(hand: Hand, tracker: *mut t_constellation_tracker, t_imu_device: xrt_pose) -> Box<Self> {
         Box::new(Slot {
             base: t_constellation_tracker_device { push_constellation_tracker_sample: Some(slot_push_sample) },
-            source: t_constellation_tracker_tracking_source {
-                get_tracked_pose: Some(slot_get_tracked_pose),
-                ..Default::default()
-            },
             tracker,
             imu_sink: AtomicPtr::new(ptr::null_mut()),
             t_imu_device,
@@ -47,7 +41,6 @@ impl Slot {
         let mut slot = Self::new(hand, tracker, model.imu_to_device);
         let mut params = t_constellation_tracker_device_params {
             led_model: model.as_tracker_model(),
-            tracking_source: &mut slot.source,
             imu_sink: ptr::null_mut(),
         };
         let ret = unsafe { t_constellation_tracker_add_device(tracker, &mut params, &mut slot.base, &mut slot.id) };

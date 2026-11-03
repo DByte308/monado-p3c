@@ -26,12 +26,3 @@ impl Slot {
         out
     }
 }
-
-pub(super) unsafe extern "C" fn slot_get_tracked_pose(
-    source: *mut t_constellation_tracker_tracking_source,
-    when_ns: i64,
-    out: *mut xrt_space_relation,
-) {
-    let me = unsafe { &*((source as *const u8).sub(std::mem::offset_of!(Slot, source)) as *const Slot) };
-    unsafe { *out = me.fused(when_ns).unwrap_or_default() };
-}
