@@ -12,6 +12,7 @@ pub unsafe fn setup_views(me: &mut PimaxHmd) {
         native_height,
         ..
     } = me.config.displays[0];
+    let view_rotation = me.config.render.eyes[0].rotate;
 
     let hmd = &mut *me.hmd_parts;
     let eye_w = native_width / 2;
@@ -25,8 +26,13 @@ pub unsafe fn setup_views(me: &mut PimaxHmd) {
     hmd.blend_mode_count = 1;
 
     for (i, view) in hmd.views.iter_mut().enumerate().take(2) {
-        view.display.w_pixels = eye_w;
-        view.display.h_pixels = eye_h;
+        if view_rotation == 90 || view_rotation == 270 {
+            view.display.w_pixels = eye_h;
+            view.display.h_pixels = eye_w;
+        } else {
+            view.display.w_pixels = eye_w;
+            view.display.h_pixels = eye_h;
+        }
         view.viewport.x_pixels = eye_w * i as u32;
         view.viewport.y_pixels = 0;
         view.viewport.w_pixels = eye_w;

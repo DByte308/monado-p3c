@@ -5,7 +5,7 @@ use crate::xrt::{
 use serde::Deserialize;
 use super::{PimaxHmd, PimaxP3CHmdDisplay};
 use crate::config;
-use std::f32::consts::PI;
+use std::mem::swap;
 
 #[derive(Deserialize)]
 pub struct PimaxDeviceConfig {
@@ -76,11 +76,22 @@ pub struct PimaxDeviceConfigLensDistortion {
 
 fn rift_panel(config: &PimaxDeviceConfig) -> u_rift_panel {
     let PimaxDeviceConfigDisplay {
-        h_size,
-        v_size,
-        native_width,
-        native_height,
+        mut h_size,
+        mut v_size,
+        mut native_width,
+        mut native_height,
     } = config.displays[0];
+    let view_rotation = config.render.eyes[0].rotate;
+    if view_rotation == 90 || view_rotation == 270 {
+        swap(&mut h_size, &mut v_size);
+        h_size *= 2.;
+        v_size /= 2.;
+
+        swap(&mut native_width, &mut native_height);
+        native_width *= 2;
+        native_height /= 2;
+    }
+
     let lens = &config.lens[0];
     u_rift_panel {
         size_m: xrt_vec2 {
@@ -144,11 +155,11 @@ fn seen_through_lens(config: &PimaxDeviceConfig, u: f32, v: f32) -> xrt_vec2 {
 }
 
 pub fn view_fov(config: &PimaxDeviceConfig, view: usize) -> xrt_fov {
-    let PimaxDeviceConfigDisplay { v_size, .. } = config.displays[0];
-    let lens_center_v = 0.5 + config.lens[0].v_center_off / v_size;
+    let panel = rift_panel(config);
+    let lens_center_v = panel.lens_center_from_panel_top / panel.size_m.y;
 
     let base = seen_through_lens(config, 1., lens_center_v).x.atan();
-    let fix = 6. / 180. * PI * if view == 0 { 1. } else { -1. }; // render.eyes[].fov_fix_degree = 6 deg
+    let fix = config.render.eyes[view].fov_fix_degree.to_radians();
     let (outward, inward) = ((base + fix).tan(), (base - fix).tan());
     let (left, right) = if view == 0 {
         (outward, inward)
