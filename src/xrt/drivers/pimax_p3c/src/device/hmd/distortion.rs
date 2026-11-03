@@ -44,6 +44,7 @@ pub struct PimaxDeviceConfigRender {
 
 #[derive(Deserialize)]
 pub struct PimaxDeviceConfigRenderEye {
+    pub rotate: u32,
     pub fov_fix_degree: f32,
 }
 
@@ -178,7 +179,15 @@ pub unsafe extern "C" fn pimax_compute_distortion(
 
     let config = unsafe { &(*(xdev as *mut PimaxHmd)).config };
     let fov = view_fov(config, view as usize);
-    let distortion = rift_distortion(config, &fov, view, 1. - u, 1. - v);
+
+    let (u, v) = match config.render.eyes[view as usize].rotate {
+        0 => (u, v),
+        90 => (1. - v, u),
+        180 => (1. - u, 1. - v),
+        270 => (v, 1. - u),
+        _ => return xrt_result::XRT_ERROR_INPUT_UNSUPPORTED,
+    };
+    let distortion = rift_distortion(config, &fov, view, u, v);
     unsafe { *out = distortion };
     xrt_result::XRT_SUCCESS
 }
