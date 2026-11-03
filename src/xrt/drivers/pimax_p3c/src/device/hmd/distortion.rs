@@ -182,9 +182,9 @@ pub unsafe extern "C" fn pimax_compute_distortion(
 
     let (u, v) = match config.render.eyes[view as usize].rotate {
         0 => (u, v),
-        90 => (1. - v, u),
+        90 => (v, 1. - u),
         180 => (1. - u, 1. - v),
-        270 => (v, 1. - u),
+        270 => (1. - v, u),
         _ => return xrt_result::XRT_ERROR_INPUT_UNSUPPORTED,
     };
     let distortion = rift_distortion(config, &fov, view, u, v);
