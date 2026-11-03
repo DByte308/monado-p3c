@@ -122,6 +122,39 @@ constructObservation(SensorFusion *fusion,
 	return true;
 }
 
+void
+refreshMovingCameraPosesLocked(SensorFusion &fusion)
+{
+	for (uint32_t age = 0; age < fusion.num_keyframes; age++) {
+		Keyframe &keyframe = fusion.keyframeLocked(age);
+
+		for (uint32_t i = 0; i < keyframe.num_observations; i++) {
+			DeviceObservation &observation = keyframe.observations[i];
+			const CameraDescription &camera = fusion.cameras[keyframe.mosaic_idx][observation.camera_idx];
+
+			if (camera.moving_camera == nullptr) {
+				continue;
+			}
+
+			std::optional<xrt_pose_covariance> Txr_world_cam_covariance;
+			const std::optional<xrt_pose> Txr_world_cam =
+			    camera.moving_camera->getWorldPose(observation.timestamp_ns, &Txr_world_cam_covariance);
+
+			if (!Txr_world_cam.has_value()) {
+				continue;
+			}
+
+			math_pose_convert_from_opencv(&Txr_world_cam.value(), &observation.Tcv_world_cam);
+
+			observation.has_Tcv_world_cam_covariance = Txr_world_cam_covariance.has_value();
+			if (Txr_world_cam_covariance.has_value()) {
+				math_pose_covariance_convert_from_opencv(&Txr_world_cam_covariance.value(),
+				                                         &observation.Tcv_world_cam_covariance);
+			}
+		}
+	}
+}
+
 //! How many times a collect will retry after being lapped by the IMU thread before it gives up.
 constexpr uint32_t kImuCollectAttempts = 4;
 
@@ -2069,6 +2102,15 @@ struct SensorFusionProblem
 		snapshot.world_gravity_mag =
 		    blocks.world_gravity.seeded ? WorldGravity<double>(blocks.world_gravity.vec).gravity_mag : 0.0;
 
+		const WorldGravityTilt<double> tilt = blocks.world_gravity_tilt.seeded
+		                                          ? WorldGravityTilt<double>(blocks.world_gravity_tilt.vec)
+		                                          : WorldGravityTilt<double>();
+
+		map_vec3_f64(snapshot.world_gravity) =
+		    tilt.apply(WorldGravity<double>(snapshot.world_gravity_mag).toVector());
+		snapshot.world_gravity_tilt_rad = tilt.tilt_xz.norm();
+		snapshot.has_world_gravity_tilt_prior = this->has_gravity_tilt_prior;
+
 		SnapshotDevice &out_device = snapshot.device;
 
 		out_device.keyframe_mask = this->device_keyframe_mask;
@@ -3167,7 +3209,7 @@ SensorFusion::reckonToLatestImu(DeviceSolveState &inout_solve)
 	}
 
 	const timepoint_ns start_ns = inout_solve.time_ns;
-	integrateToTimestampHistory(this->snapshot.world_gravity_mag,                                 //
+	integrateToTimestampHistory(this->snapshot.world_gravity,                                     //
 	                            inout_solve,                                                      //
 	                            std::span<const xrt_imu_sample>(samples_buf.data(), num_samples), //
 	                            device.relation_history);                                         //
