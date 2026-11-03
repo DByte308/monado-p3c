@@ -45,7 +45,7 @@ fn open_interfaces(
     xp: *mut xrt_prober,
     main_mcu: *mut xrt_prober_device,
     display_mcu: Option<*mut xrt_prober_device>,
-    hmd_identifier: PimaxP3CHmdDisplay,
+    model: PimaxP3CHmdDisplay,
 ) -> Option<Interfaces> {
     let imu_hmd = open_hid(xp, main_mcu, IFACE_STATUS_HMD)?;
     let imu_controller = open_hid(xp, main_mcu, IFACE_STATUS_CONTROLLER);
@@ -58,7 +58,7 @@ fn open_interfaces(
         controller_status_stream: imu_controller.map(ControllerStatusStream::new),
         mcu_log: mcu_log.map(LogStream::new),
         panel_log: panel_log.map(LogStream::new),
-        hmd_identifier,
+        model,
     })
 }
 
@@ -77,7 +77,7 @@ pub unsafe extern "C" fn pimax_found(
 ) -> c_int {
     let devices = unsafe { std::slice::from_raw_parts(devices, device_count) };
     let main_mcu = devices[index];
-    let (pimax_device_type, hmd_identifier) = match unsafe { (*main_mcu).product_id } as u32 {
+    let (pimax_device_type, model) = match unsafe { (*main_mcu).product_id } as u32 {
         xrt::PIMAX_HID_PID_P3C10 => (pimax_device::P3C10, PimaxP3CHmdDisplay::CrystalSuper50PPD),
         xrt::PIMAX_HID_PID_P3C9 => (pimax_device::P3C9, PimaxP3CHmdDisplay::CrystalLight),
         xrt::PIMAX_HID_PID_K10 => (pimax_device::K10, PimaxP3CHmdDisplay::DreamAirSE),
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn pimax_found(
         _ => return 0,
     };
     let display_mcu = find_display_mcu(devices, pimax_device_type);
-    let Some(interfaces) = open_interfaces(xp, main_mcu, display_mcu, hmd_identifier) else {
+    let Some(interfaces) = open_interfaces(xp, main_mcu, display_mcu, model) else {
         error!("failed to open the HID interfaces");
         return 0;
     };

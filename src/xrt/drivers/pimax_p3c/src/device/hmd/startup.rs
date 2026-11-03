@@ -1,4 +1,3 @@
-use crate::config;
 use crate::device::camera::Cameras;
 use crate::device::constellation::led_model::LedModel;
 use crate::device::constellation::{BLOB_DUMP_ENV, Constellation, Hand};
@@ -10,33 +9,6 @@ use crate::util::option_str;
 use crate::xrt::{xrt_device, xrt_prober, xrt_tracking_origin};
 use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
-
-fn calibration_file(serial: &str) -> String {
-    format!("calibration/{serial}.xml")
-}
-
-pub fn calibration_from_file(serial: &str) -> Option<SlamCalibration> {
-    let file = config::read(calibration_file(serial)).ok()?;
-    match SlamCalibration::parse_xml(&file) {
-        Ok(c) => Some(c),
-        Err(e) => {
-            warn!("{}: {e}; reading the device instead", calibration_file(serial));
-            None
-        }
-    }
-}
-
-pub fn store_and_parse_calibration(serial: &str, calibration_doc: String) -> Option<SlamCalibration> {
-    if let Err(e) = config::write(calibration_file(serial), calibration_doc.as_bytes()) {
-        warn!("Failed to store the SLAM calibration: {e}");
-    };
-
-    SlamCalibration::parse_xml(&calibration_doc)
-        .inspect_err(|e| {
-            warn!("Failed to parse slam calibration document: {:?}", e);
-        })
-        .ok()
-}
 
 pub fn start_slam(tracking: &Tracking, doc: &SlamCalibration) -> Option<Slam> {
     let calib = calibration::to_slam_calibration(doc);

@@ -1,33 +1,17 @@
-use super::{PimaxHmd, PimaxP3CHmdDisplay};
-use crate::config;
+use super::PimaxHmd;
 use crate::device::hmd::distortion::{
-    PIMAX_DEVICE_CONFIG, PimaxDeviceConfigDisplay, pimax_compute_distortion, view_fov,
+    PimaxDeviceConfigDisplay, pimax_compute_distortion, view_fov,
 };
 use crate::xrt::*;
 
 const DISPLAY_REFRESH_HZ: u64 = 90;
 
-pub unsafe fn setup_views(me: &mut PimaxHmd, hmd_identifier: PimaxP3CHmdDisplay) {
-    let config_name = match hmd_identifier {
-        PimaxP3CHmdDisplay::DreamAir => "Pimax K11.json",
-        PimaxP3CHmdDisplay::DreamAirSE => "Pimax K10.json",
-        PimaxP3CHmdDisplay::CrystalLight => "Pimax P3C9.json",
-        PimaxP3CHmdDisplay::CrystalSuper50PPD => "Pimax P3C10 50PPD QLED.json",
-        PimaxP3CHmdDisplay::CrystalSuper57PPD => "Pimax P3C10 57PPD QLED.json",
-        PimaxP3CHmdDisplay::CrystalSuperUltrawide => "Pimax P3C10 Ultrawide.json",
-        PimaxP3CHmdDisplay::CrystalSuperOLED => "Pimax P3C10 Micro-OLED.json",
-    };
-    let device_config = config::read(format!("displays/{config_name}"))
-        .map_err(|e| e.to_string())
-        .and_then(|json| serde_json::from_str(&json).map_err(|e| format!("{config_name}: {e}")))
-        .unwrap_or_else(|e| panic!("display config: {e}"));
-    PIMAX_DEVICE_CONFIG.set(device_config).ok();
-
+pub unsafe fn setup_views(me: &mut PimaxHmd) {
     let PimaxDeviceConfigDisplay {
         native_width,
         native_height,
         ..
-    } = PIMAX_DEVICE_CONFIG.get().unwrap().displays[0];
+    } = me.config.displays[0];
 
     let hmd = &mut *me.hmd_parts;
     let eye_w = native_width / 2;
@@ -55,13 +39,15 @@ pub unsafe fn setup_views(me: &mut PimaxHmd, hmd_identifier: PimaxP3CHmdDisplay)
     }
 
     for view in 0..2 {
-        hmd.distortion.fov[view] = view_fov(view);
+        hmd.distortion.fov[view] = view_fov(&me.config, view);
     }
     me.base.compute_distortion = Some(pimax_compute_distortion);
     hmd.distortion.models = xrt_distortion_model::XRT_DISTORTION_MODEL_COMPUTE;
     hmd.distortion.preferred = xrt_distortion_model::XRT_DISTORTION_MODEL_COMPUTE;
 
-    unsafe { u_distortion_mesh_fill_in_compute(&mut me.base) };
+    // Calls back into `pimax_compute_distortion`, which reads `me.config` through this pointer.
+    let xdev: *mut PimaxHmd = me;
+    unsafe { u_distortion_mesh_fill_in_compute(xdev.cast()) };
 }
 
 pub unsafe extern "C" fn pimax_get_view_poses(
@@ -101,7 +87,7 @@ pub unsafe extern "C" fn pimax_get_view_poses(
     for (i, pose) in poses.iter_mut().enumerate().take(2) {
         // Rotation about +y: positive turns the left eye's forward vector (-z) towards -x.
         let outwards = if i == 0 { 1. } else { -1. };
-        let (sin, cos) = (PIMAX_DEVICE_CONFIG.get().unwrap().render.eyes[0]
+        let (sin, cos) = (me.config.render.eyes[0]
             .fov_fix_degree
             .to_radians()
             / 2.)

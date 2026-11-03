@@ -3,6 +3,7 @@ use pimax_protocol::log::LogStream;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
 
 const LOG_BURST: usize = 128;
 
@@ -12,7 +13,20 @@ pub(super) struct LogSession {
 }
 
 impl LogSession {
-    pub(super) fn new(
+    pub(super) fn spawn(
+        mcu_log: Option<LogStream>,
+        panel_log: Option<LogStream>,
+        stop: Arc<AtomicBool>,
+    ) -> Option<JoinHandle<()>> {
+        let mut logs = Self::new(mcu_log, panel_log, stop)?;
+        Some(thread::spawn(move || {
+            if let Err(e) = logs.run() {
+                warn!("log streams dropped: {e}");
+            }
+        }))
+    }
+
+    fn new(
         mcu_log: Option<LogStream>,
         panel_log: Option<LogStream>,
         stop: Arc<AtomicBool>,
@@ -24,7 +38,7 @@ impl LogSession {
         (!logs.is_empty()).then(|| Self { logs, stop })
     }
 
-    pub(super) fn run(&mut self) -> Result<(), Error> {
+    fn run(&mut self) -> Result<(), Error> {
         while !self.stop.load(Ordering::Relaxed) {
             for (tag, stream) in &mut self.logs {
                 stream.drain(LOG_BURST, |line| debug!("{tag}: {line}"))?;

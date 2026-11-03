@@ -1,3 +1,5 @@
+pub mod bringup;
+mod calibration;
 mod command;
 mod extras;
 mod log;
@@ -18,5 +20,5 @@ pub struct Interfaces {
     pub controller_status_stream: Option<ControllerStatusStream>,
     pub mcu_log: Option<LogStream>,
     pub panel_log: Option<LogStream>,
-    pub hmd_identifier: PimaxP3CHmdDisplay,
+    pub model: PimaxP3CHmdDisplay,
 }

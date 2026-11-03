@@ -6,20 +6,44 @@ pub mod session;
 mod slam;
 mod tracking;
 
+use crate::device::hmd::distortion::PimaxDeviceConfig;
+use crate::device::tracking::Tracking;
 use crate::xrt::{xrt_device, xrt_prober};
-use pimax_protocol::CommandDevice;
-use pimax_protocol::cmd::read_sn::CmdReadSn;
 use session::Interfaces;
-
-fn probe_serial(cmd: &CommandDevice) -> Option<String> {
-    cmd.query(&CmdReadSn).ok()
-}
+use session::bringup;
+use std::sync::Arc;
 
 pub(crate) fn create_devices(xp: *mut xrt_prober, interfaces: Interfaces) -> Vec<*mut xrt_device> {
-    let Some(serial) = probe_serial(&interfaces.cmd) else {
-        error!("could not read the serial number");
+    let Some(identity) = bringup::identify(&interfaces.cmd, interfaces.model) else {
         return Vec::new();
     };
-    let (hmd, controllers) = hmd::create(xp, &serial, interfaces);
+    info!(
+        "Initializing {}, serial: {}",
+        identity.model.display_name(),
+        identity.serial
+    );
+
+    let config = match PimaxDeviceConfig::load(identity.model) {
+        Ok(config) => config,
+        Err(e) => {
+            error!("display config: {e}");
+            return Vec::new();
+        }
+    };
+
+    let headset = bringup::bring_up(interfaces, &identity.serial);
+
+    let tracking = Arc::new(Tracking::new(config.display_in_imu()));
+    let usb_threads = headset.sessions.start(tracking.clone());
+
+    let (hmd, controllers) = hmd::create(
+        xp,
+        &identity,
+        config,
+        tracking,
+        usb_threads,
+        headset.calibration.as_ref(),
+        headset.lighthouse_plate,
+    );
     std::iter::once(hmd).chain(controllers).collect()
 }

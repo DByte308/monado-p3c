@@ -1,6 +1,5 @@
 use crate::device::tracking::Tracking;
-use pimax_protocol::{Error, ImuFormat};
-use pimax_protocol::calibration::read_slam_calibration_xml;
+use pimax_protocol::Error;
 use pimax_protocol::cmd::pc_heartbeat::CmdPcHeartbeat;
 use pimax_protocol::command::CommandDevice;
 
@@ -10,7 +9,6 @@ use pimax_protocol::device::PimaxSubDevice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use pimax_protocol::cmd::read_imu_config::CmdReadImuConfig;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(200);
 /// Bounds how late a heartbeat or a `stop` can be noticed.
@@ -19,20 +17,23 @@ const CMD_POLL_MS: i32 = 10;
 pub(super) struct CommandSession {
     pub(super) cmd: CommandDevice,
     pub(super) tracking: Arc<Tracking>,
-    pub(super) required_rate: u8,
+    required_rate: u8,
     last_beat: Instant,
     pub(super) camera_settings_checked: Instant,
-    /// Must be checked everywhere this thread would otherwise wait, so `destroy` never blocks
-    /// for the length of a bring-up settle.
     stop: Arc<AtomicBool>,
 }
 
 impl CommandSession {
-    pub(super) fn new(cmd: CommandDevice, tracking: Arc<Tracking>, stop: Arc<AtomicBool>) -> Self {
+    pub(super) fn new(
+        cmd: CommandDevice,
+        required_rate: u8,
+        tracking: Arc<Tracking>,
+        stop: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             cmd,
             tracking,
-            required_rate: 0,
+            required_rate,
             last_beat: Instant::now(),
             camera_settings_checked: Instant::now(),
             stop,
@@ -62,21 +63,6 @@ impl CommandSession {
             Ok(_) | Err(Error::MalformedResult(_)) => Ok(()),
             Err(e) => Err(e),
         }
-    }
-
-    pub(super) fn read_calibration(&mut self) -> Option<String> {
-        read_slam_calibration_xml(&self.cmd)
-            .inspect_err(|e| {
-                warn!("could not read the SLAM calibration: {e}");
-            })
-            .ok()
-    }
-
-    pub(super) fn read_imu_config(&mut self) -> Option<(ImuFormat, ImuFormat, ImuFormat)> {
-        let hmd = self.cmd.query(&CmdReadImuConfig(PimaxSubDevice::Hmd)).ok()?;
-        let controller_left = self.cmd.query(&CmdReadImuConfig(PimaxSubDevice::ControllerLeft)).ok()?;
-        let controller_right = self.cmd.query(&CmdReadImuConfig(PimaxSubDevice::ControllerRight)).ok()?;
-        Some((hmd.into(), controller_left.into(), controller_right.into()))
     }
 
     pub(super) fn run(&mut self) -> Result<(), Error> {

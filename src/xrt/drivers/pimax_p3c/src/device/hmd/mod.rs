@@ -3,15 +3,16 @@ mod startup;
 mod views;
 
 use crate::device::camera::Cameras;
-use crate::device::session::Interfaces;
+use crate::device::hmd::distortion::PimaxDeviceConfig;
+use crate::device::session::bringup::Identity;
+use crate::device::session::usb_thread::UsbThreads;
 use crate::device::tracking::Tracking;
 use crate::util::{option_bool, set_str};
 use crate::xrt::*;
 
-use crate::device::session::usb_thread::{RunUsbThreadReturn, UsbThreads, run_usb_thread};
 use crate::xrt::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
+use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum PimaxP3CHmdDisplay {
@@ -24,6 +25,32 @@ pub enum PimaxP3CHmdDisplay {
     CrystalSuperOLED,
 }
 
+impl PimaxP3CHmdDisplay {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::DreamAir => "Pimax Dream Air",
+            Self::DreamAirSE => "Pimax Dream Air SE",
+            Self::CrystalLight => "Pimax Crystal Light",
+            Self::CrystalSuper50PPD => "Pimax Crystal Super 50PPD",
+            Self::CrystalSuper57PPD => "Pimax Crystal Super 57PPD",
+            Self::CrystalSuperUltrawide => "Pimax Crystal Super Ultrawide",
+            Self::CrystalSuperOLED => "Pimax Crystal Super Micro-OLED",
+        }
+    }
+
+    pub fn config_file(self) -> &'static str {
+        match self {
+            Self::DreamAir => "Pimax K11.json",
+            Self::DreamAirSE => "Pimax K10.json",
+            Self::CrystalLight => "Pimax P3C9.json",
+            Self::CrystalSuper50PPD => "Pimax P3C10 50PPD QLED.json",
+            Self::CrystalSuper57PPD => "Pimax P3C10 57PPD QLED.json",
+            Self::CrystalSuperUltrawide => "Pimax P3C10 Ultrawide.json",
+            Self::CrystalSuperOLED => "Pimax P3C10 Micro-OLED.json",
+        }
+    }
+}
+
 #[repr(C)]
 pub struct PimaxHmd {
     base: xrt_device, // must be first
@@ -31,50 +58,37 @@ pub struct PimaxHmd {
     inputs: Box<[xrt_input; 1]>,
     tracking_origin: Box<xrt_tracking_origin>,
 
+    config: PimaxDeviceConfig,
     tracking: Arc<Tracking>,
     cameras: Option<Cameras>,
-    stop: Arc<AtomicBool>,
-    usb_threads: Option<UsbThreads>,
+    usb_threads: UsbThreads,
 }
 
 pub fn create(
     xp: *mut xrt_prober,
-    serial: &str,
-    interfaces: Interfaces,
+    identity: &Identity,
+    config: PimaxDeviceConfig,
+    tracking: Arc<Tracking>,
+    usb_threads: UsbThreads,
+    calibration: Option<&SlamCalibration>,
+    lighthouse_plate: bool,
 ) -> (*mut xrt_device, Vec<*mut xrt_device>) {
-    info!("Initializing pimax device, serial: {}", serial);
-
-    let tracking = Arc::new(Tracking::new());
-    let stop = Arc::new(AtomicBool::new(false));
     let mut me = Box::new(PimaxHmd {
         base: unsafe { std::mem::zeroed() },
         hmd_parts: Box::new(unsafe { std::mem::zeroed() }),
         inputs: Box::new([unsafe { std::mem::zeroed() }]),
         tracking_origin: Box::new(unsafe { std::mem::zeroed() }),
+        config,
         tracking: tracking.clone(),
         cameras: None,
-        stop: stop.clone(),
-        usb_threads: None,
-    });
-    me.describe(serial);
-
-    let file_calibration = startup::calibration_from_file(serial);
-    let read_device_calibration = file_calibration.is_none();
-    let RunUsbThreadReturn {
         usb_threads,
-        calibration,
-        hmd_identifier,
-        lighthouse_plate,
-    } = run_usb_thread(interfaces, tracking.clone(), stop, read_device_calibration);
-    me.usb_threads = Some(usb_threads);
-    let doc = file_calibration.or_else(|| startup::store_and_parse_calibration(serial, calibration?));
+    });
+    me.describe(identity);
+    unsafe { views::setup_views(&mut me) };
 
     let mut slam_up = false;
     if option_bool("PIMAX_SLAM", !lighthouse_plate) {
-        match doc
-            .as_ref()
-            .and_then(|doc| startup::start_slam(&tracking, doc))
-        {
+        match calibration.and_then(|doc| startup::start_slam(&tracking, doc)) {
             Some(slam) => {
                 let _ = tracking.slam.set(slam);
                 slam_up = true;
@@ -82,25 +96,23 @@ pub fn create(
             None => warn!("SLAM unavailable, tracking orientation only"),
         }
     }
-    let controllers = if option_bool("PIMAX_CONSTELLATION", !lighthouse_plate) {
-        doc.as_ref().map_or_else(Vec::new, |doc| {
-            startup::start_controllers(me.base.tracking_origin, &tracking, doc, serial)
-        })
-    } else {
-        vec![]
+    let controllers = match calibration {
+        Some(doc) if option_bool("PIMAX_CONSTELLATION", !lighthouse_plate) => {
+            startup::start_controllers(me.base.tracking_origin, &tracking, doc, &identity.serial)
+        }
+        _ => vec![],
     };
     me.set_tracking_capabilities(slam_up);
-    unsafe { views::setup_views(&mut me, hmd_identifier) };
 
     if slam_up || !controllers.is_empty() {
-        me.cameras = startup::start_cameras(xp, &tracking, doc.as_ref());
+        me.cameras = startup::start_cameras(xp, &tracking, calibration);
     }
 
     (Box::into_raw(me) as *mut xrt_device, controllers)
 }
 
 impl PimaxHmd {
-    fn describe(&mut self, serial: &str) {
+    fn describe(&mut self, identity: &Identity) {
         self.base.hmd = &mut *self.hmd_parts;
         self.hmd_parts.view_count = 2;
         self.base.inputs = self.inputs.as_mut_ptr();
@@ -114,8 +126,8 @@ impl PimaxHmd {
 
         self.base.name = xrt_device_name::XRT_DEVICE_GENERIC_HMD;
         self.base.device_type = xrt_device_type::XRT_DEVICE_TYPE_HMD;
-        set_str(&mut self.base.str_, "Pimax Crystal Super");
-        set_str(&mut self.base.serial, serial);
+        set_str(&mut self.base.str_, identity.model.display_name());
+        set_str(&mut self.base.serial, &identity.serial);
 
         unsafe {
             u_device_populate_function_pointers(
@@ -162,9 +174,5 @@ unsafe extern "C" fn pimax_get_tracked_pose(
 unsafe extern "C" fn pimax_destroy(xdev: *mut xrt_device) {
     let mut me = unsafe { Box::from_raw(xdev as *mut PimaxHmd) };
     drop(me.cameras.take());
-    me.stop.store(true, Ordering::Relaxed);
-    if let Some(usb_threads) = me.usb_threads.take() {
-        usb_threads.join();
-    }
-    drop(me);
+    me.usb_threads.stop();
 }
