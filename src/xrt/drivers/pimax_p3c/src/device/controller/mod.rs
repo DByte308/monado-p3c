@@ -1,5 +1,4 @@
 mod inputs;
-mod outputs;
 
 use crate::device::constellation::Hand;
 use crate::device::tracking::{ControllerHapticFrame, Tracking};
@@ -13,9 +12,6 @@ pub struct PimaxController {
     base: xrt_device, // must be first
     inputs: Box<inputs::Inputs>,
     outputs: Box<[xrt_output; 1]>,
-    simple_pairs: Box<[xrt_binding_input_pair; 4]>,
-    simple_output_pairs: Box<[xrt_binding_output_pair; 1]>,
-    binding_profiles: Box<[xrt_binding_profile; 1]>,
     hand: Hand,
     tracking: Arc<Tracking>,
 }
@@ -26,9 +22,6 @@ impl PimaxController {
             base: unsafe { std::mem::zeroed() },
             inputs: Box::new(unsafe { std::mem::zeroed() }),
             outputs: Box::new(unsafe { std::mem::zeroed() }),
-            simple_pairs: Box::new(inputs::simple_profile_pairs(hand)),
-            simple_output_pairs: Box::new(outputs::simple_binding_output_pairs()),
-            binding_profiles: Box::new(unsafe { std::mem::zeroed() }),
             hand,
             tracking,
         });
@@ -45,16 +38,6 @@ impl PimaxController {
         }]);
         me.base.outputs = me.outputs.as_mut_ptr();
         me.base.output_count = 1;
-
-        me.binding_profiles[0] = xrt_binding_profile {
-            name: xrt_device_name::XRT_DEVICE_SIMPLE_CONTROLLER,
-            inputs: me.simple_pairs.as_mut_ptr(),
-            input_count: me.simple_pairs.len(),
-            outputs: me.simple_output_pairs.as_mut_ptr(),
-            output_count: me.simple_output_pairs.len(),
-        };
-        me.base.binding_profiles = me.binding_profiles.as_mut_ptr();
-        me.base.binding_profile_count = me.binding_profiles.len();
 
         me.base.tracking_origin = tracking_origin;
 

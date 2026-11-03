@@ -60,29 +60,6 @@ pub fn menu_or_system(hand: Hand) -> xrt_input_name {
     }
 }
 
-/// Mirrors how the Rift S driver maps the simple controller onto Touch.
-pub fn simple_profile_pairs(hand: Hand) -> [xrt_binding_input_pair; 4] {
-    let pair = |from, device| xrt_binding_input_pair { from, device };
-    [
-        pair(
-            xrt_input_name::XRT_INPUT_SIMPLE_SELECT_CLICK,
-            xrt_input_name::XRT_INPUT_TOUCH_TRIGGER_VALUE,
-        ),
-        pair(
-            xrt_input_name::XRT_INPUT_SIMPLE_MENU_CLICK,
-            menu_or_system(hand),
-        ),
-        pair(
-            xrt_input_name::XRT_INPUT_SIMPLE_GRIP_POSE,
-            xrt_input_name::XRT_INPUT_TOUCH_GRIP_POSE,
-        ),
-        pair(
-            xrt_input_name::XRT_INPUT_SIMPLE_AIM_POSE,
-            xrt_input_name::XRT_INPUT_TOUCH_AIM_POSE,
-        ),
-    ]
-}
-
 pub fn apply(inputs: &mut Inputs, status: &ControllerStatus, timestamp_ns: i64) {
     let mut set_bool = |index: usize, value: bool| {
         inputs[index].timestamp = timestamp_ns;
