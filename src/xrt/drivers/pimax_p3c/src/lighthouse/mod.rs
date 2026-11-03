@@ -1,12 +1,16 @@
+use crate::config;
 use crate::prober::{destroy, is_usb};
 use crate::util::option_bool;
 use crate::xrt::math::XRT_POSE_IDENTITY;
 use crate::xrt::{
-    VALVE_VID, VIVE_WATCHMAN_DONGLE, VIVE_WATCHMAN_DONGLE_GEN2, multi_create_tracking_override,
-    steamvr_lh_create_devices, xrt_device, xrt_device_name, xrt_device_type, xrt_input_name,
-    xrt_prober, xrt_prober_device, xrt_result, xrt_system_devices, xrt_tracking_override_type,
+    VALVE_VID, VIVE_WATCHMAN_DONGLE, VIVE_WATCHMAN_DONGLE_GEN2, XRT_DEVICE_NAME_LEN, cJSON_Delete,
+    cJSON_Parse, multi_create_tracking_override, steamvr_lh_create_devices, u_json_get,
+    u_json_get_pose, u_json_get_string_into_array, xrt_device, xrt_device_name, xrt_device_type,
+    xrt_input_name, xrt_pose, xrt_prober, xrt_prober_device, xrt_result, xrt_system_devices,
+    xrt_tracking_override_type,
 };
-use std::ffi::CStr;
+use std::ffi::{CStr, CString, c_char};
+use std::io;
 
 fn watchman_dongle_present(devices: &[*mut xrt_prober_device]) -> bool {
     devices.iter().any(|&d| {
@@ -75,20 +79,93 @@ fn pose_input_name(tracker: *mut xrt_device) -> xrt_input_name {
     }
 }
 
+#[derive(Default)]
+struct OverrideFile {
+    tracker_device_serial: Option<String>,
+    offset: Option<xrt_pose>,
+}
+
+fn override_file(hmd_serial: &str) -> String {
+    format!("tracking_override/{hmd_serial}.json")
+}
+
+fn parse_override_file(json: &str) -> Result<OverrideFile, String> {
+    let json = CString::new(json).map_err(|e| e.to_string())?;
+    let root = unsafe { cJSON_Parse(json.as_ptr()) };
+    if root.is_null() {
+        return Err("invalid JSON".into());
+    }
+    let get = |key: &CStr| unsafe { u_json_get(root, key.as_ptr()) };
+    let mut file = OverrideFile::default();
+    let mut result = Ok(());
+
+    let serial = get(c"tracker_device_serial");
+    if !serial.is_null() {
+        let mut buf = [0 as c_char; XRT_DEVICE_NAME_LEN as usize];
+        if unsafe { u_json_get_string_into_array(serial, buf.as_mut_ptr(), buf.len()) } {
+            let serial = unsafe { CStr::from_ptr(buf.as_ptr()) };
+            file.tracker_device_serial = Some(serial.to_string_lossy().into_owned());
+        } else {
+            result = Err("tracker_device_serial is not a string".into());
+        }
+    }
+
+    let offset = get(c"offset");
+    if !offset.is_null() {
+        let mut pose = XRT_POSE_IDENTITY;
+        if unsafe { u_json_get_pose(offset, &mut pose) } {
+            file.offset = Some(pose);
+        } else {
+            result = Err("offset needs orientation {x, y, z, w} and position {x, y, z}".into());
+        }
+    }
+
+    unsafe { cJSON_Delete(root) };
+    result.map(|()| file)
+}
+
+fn load_override_file(hmd_serial: &str) -> OverrideFile {
+    let file = override_file(hmd_serial);
+    match config::read(&file) {
+        Ok(json) => parse_override_file(&json).unwrap_or_else(|e| {
+            warn!("{file}: {e}; using defaults");
+            OverrideFile::default()
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => OverrideFile::default(),
+        Err(e) => {
+            warn!("{e}; using defaults");
+            OverrideFile::default()
+        }
+    }
+}
+
 fn apply_override(xdevs: &mut [*mut xrt_device], trackers: &[*mut xrt_device]) {
-    let Some(tracker) = trackers
-        .iter()
-        .copied()
-        .find(|&t| unsafe { (*t).device_type == xrt_device_type::XRT_DEVICE_TYPE_HMD })
-    else {
+    let Some(hmd_idx) = xdevs.iter().position(|&d| !unsafe { (*d).hmd }.is_null()) else {
+        return;
+    };
+    let hmd_serial = serial_of(xdevs[hmd_idx]);
+    let file = load_override_file(&hmd_serial);
+
+    let tracker = match &file.tracker_device_serial {
+        Some(wanted) => {
+            let found = trackers.iter().copied().find(|&t| serial_of(t) == *wanted);
+            if found.is_none() {
+                warn!("{}: tracker {wanted} not found", override_file(&hmd_serial));
+            }
+            found
+        }
+        None => trackers
+            .iter()
+            .copied()
+            .find(|&t| unsafe { (*t).device_type == xrt_device_type::XRT_DEVICE_TYPE_HMD }),
+    };
+    let Some(tracker) = tracker else {
         let found: Vec<_> = trackers
             .iter()
             .map(|&t| unsafe {
                 format!(
                     "{} {:?} {:?}",
-                    CStr::from_ptr((*t).serial.as_ptr())
-                        .to_string_lossy()
-                        .into_owned(),
+                    serial_of(t),
                     (*t).device_type,
                     (*(*t).tracking_origin).type_,
                 )
@@ -97,11 +174,8 @@ fn apply_override(xdevs: &mut [*mut xrt_device], trackers: &[*mut xrt_device]) {
         info!("no lighthouse faceplate found (have {found:?})");
         return;
     };
-    let Some(hmd_idx) = xdevs.iter().position(|&d| !unsafe { (*d).hmd }.is_null()) else {
-        return;
-    };
 
-    let mut offset = XRT_POSE_IDENTITY;
+    let mut offset = file.offset.unwrap_or(XRT_POSE_IDENTITY);
     let wrapped = unsafe {
         multi_create_tracking_override(
             xrt_tracking_override_type::XRT_TRACKING_OVERRIDE_ATTACHED,
@@ -119,9 +193,11 @@ fn apply_override(xdevs: &mut [*mut xrt_device], trackers: &[*mut xrt_device]) {
         "HMD tracking overridden by lighthouse device {}",
         serial_of(tracker)
     );
-    // The wrapper owns the HMD from here on and destroys it along with itself.
     xdevs[hmd_idx] = wrapped;
-    unsafe { (*tracker).device_type = xrt_device_type::XRT_DEVICE_TYPE_UNKNOWN };
+    let tracker = unsafe { &mut *tracker };
+    if tracker.device_type == xrt_device_type::XRT_DEVICE_TYPE_HMD {
+        tracker.device_type = xrt_device_type::XRT_DEVICE_TYPE_UNKNOWN;
+    }
 }
 
 pub fn add_devices(
