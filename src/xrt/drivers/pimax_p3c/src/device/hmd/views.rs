@@ -2,9 +2,8 @@ use super::PimaxHmd;
 use crate::device::hmd::distortion::{
     PimaxDeviceConfigDisplay, pimax_compute_distortion, view_fov,
 };
+use crate::device::session::refresh_hz;
 use crate::xrt::*;
-
-const DISPLAY_REFRESH_HZ: u64 = 90;
 
 pub unsafe fn setup_views(me: &mut PimaxHmd) {
     let PimaxDeviceConfigDisplay {
@@ -20,7 +19,7 @@ pub unsafe fn setup_views(me: &mut PimaxHmd) {
 
     hmd.screens[0].w_pixels = native_width as i32;
     hmd.screens[0].h_pixels = native_height as i32;
-    hmd.screens[0].nominal_frame_interval_ns = 1_000_000_000 / DISPLAY_REFRESH_HZ;
+    hmd.screens[0].nominal_frame_interval_ns = 1_000_000_000 / refresh_hz(me.model) as u64;
 
     hmd.blend_modes[0] = xrt_blend_mode::XRT_BLEND_MODE_OPAQUE;
     hmd.blend_mode_count = 1;

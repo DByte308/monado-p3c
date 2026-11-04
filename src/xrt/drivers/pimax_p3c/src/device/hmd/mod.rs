@@ -58,6 +58,7 @@ pub struct PimaxHmd {
     inputs: Box<[xrt_input; 1]>,
     tracking_origin: Box<xrt_tracking_origin>,
 
+    model: PimaxP3CHmdDisplay,
     config: PimaxDeviceConfig,
     tracking: Arc<Tracking>,
     cameras: Option<Cameras>,
@@ -78,6 +79,7 @@ pub fn create(
         hmd_parts: Box::new(unsafe { std::mem::zeroed() }),
         inputs: Box::new([unsafe { std::mem::zeroed() }]),
         tracking_origin: Box::new(unsafe { std::mem::zeroed() }),
+        model: identity.model,
         config,
         tracking: tracking.clone(),
         cameras: None,

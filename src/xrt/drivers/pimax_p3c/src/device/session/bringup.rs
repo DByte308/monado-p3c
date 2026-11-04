@@ -2,7 +2,7 @@ use super::command::CommandSession;
 use super::log::LogSession;
 use super::status::StatusSession;
 use super::usb_thread::UsbThreads;
-use super::{Interfaces, calibration, extras, video};
+use super::{calibration, extras, refresh_hz, video, Interfaces};
 use crate::device::hmd::PimaxP3CHmdDisplay;
 use crate::device::tracking::Tracking;
 
@@ -72,7 +72,7 @@ pub fn bring_up(interfaces: Interfaces, serial: &str) -> BringUp {
         mut controller_status_stream,
         mcu_log,
         panel_log,
-        model: _,
+        model,
     } = interfaces;
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -80,7 +80,7 @@ pub fn bring_up(interfaces: Interfaces, serial: &str) -> BringUp {
 
     let calibration = calibration::load(&cmd, serial);
 
-    let rate_hz = video::refresh_hz();
+    let rate_hz = refresh_hz(model);
     let required_rate = match video::start_video(&cmd, rate_hz) {
         Ok(()) => rate_hz,
         Err(e) => {

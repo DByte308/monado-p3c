@@ -7,12 +7,27 @@ mod status;
 pub mod usb_thread;
 mod video;
 
+use crate::device::hmd::PimaxP3CHmdDisplay;
+use crate::util::option_num;
 use pimax_protocol::log::LogStream;
 use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream};
-use crate::device::hmd::PimaxP3CHmdDisplay;
 
-const DEFAULT_REFRESH_HZ: u8 = 90;
 const REFRESH_HZ_ENV: &str = "PIMAX_REFRESH_HZ";
+
+fn default_refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
+    match model {
+        PimaxP3CHmdDisplay::CrystalLight => 120,
+        PimaxP3CHmdDisplay::CrystalSuper50PPD
+        | PimaxP3CHmdDisplay::CrystalSuper57PPD
+        | PimaxP3CHmdDisplay::CrystalSuperUltrawide
+        | PimaxP3CHmdDisplay::CrystalSuperOLED
+        | PimaxP3CHmdDisplay::DreamAir
+        | PimaxP3CHmdDisplay::DreamAirSE => 90,
+    }
+}
+pub fn refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
+    option_num(REFRESH_HZ_ENV, default_refresh_hz(model) as i64) as u8
+}
 
 pub struct Interfaces {
     pub cmd: CommandDevice,
