@@ -90,7 +90,6 @@ struct t_constellation_tracker_device_params
 	 * to the constellation tracker, drivers should send IMU samples to this sink.
 	 */
 	struct xrt_imu_sink *imu_sink;
-
 	/*!
 	 * The model -> IMU rotation is known, e.g. because the LED model is given in the IMU's frame. The sensor fusion
 	 * then keeps it fixed at its seed (the stored calibration, identity by default) instead of estimating it; a few
@@ -98,6 +97,11 @@ struct t_constellation_tracker_device_params
 	 * with it.
 	 */
 	bool imu_extrinsics_known;
+
+	/*!
+	 * The calibration details for the pushed IMU samples.
+	 */
+	struct xrt_imu_noise_calibration imu_calibration;
 };
 
 enum t_constellation_tracker_flags

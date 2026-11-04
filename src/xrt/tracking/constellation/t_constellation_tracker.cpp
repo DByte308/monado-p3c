@@ -2149,7 +2149,10 @@ ConstellationTracker::addDevice(t_constellation_tracker_device_params *params, t
 	    id,                                                                    //
 	    new_device->search_model->led_model,                                   //
 	    world_gravity_m_s2,                                                    //
-	    new_device->params.imu_extrinsics_known);                              //
+	    new_device->params.imu_extrinsics_known,                               //
+	    new_device->params.imu_calibration);                                   //
+
+	this->rig_calibration->addDevice(id, new_device->params.imu_calibration);
 
 	for (auto &mosaic : this->mosaics) {
 		for (auto &camera : mosaic->cameras) {
@@ -2185,6 +2188,8 @@ ConstellationTracker::removeDevice(t_constellation_device_id_t device_id)
 
 	// Remove the device
 	this->devices.erase(this->devices.begin() + index);
+
+	this->rig_calibration->removeDevice(device_id);
 }
 
 void
