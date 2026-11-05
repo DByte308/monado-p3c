@@ -391,7 +391,7 @@ option_with_deps(XRT_BUILD_DRIVER_XREAL_AIR "Enable Xreal Air HMD driver" DEPEND
 option_with_deps(XRT_BUILD_DRIVER_SIMULAVR "Enable simula driver" DEPENDS XRT_HAVE_REALSENSE)
 option_with_deps(XRT_BUILD_DRIVER_SOLARXR "Enable SolarXR driver" DEPENDS XRT_HAVE_LINUX XRT_MODULE_IPC)
 option_with_deps(XRT_BUILD_DRIVER_PIMAX_P2 "Enable Pimax P2 driver" DEPENDS XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE XRT_HAVE_HIDAPI)
-option_with_deps(XRT_BUILD_DRIVER_PIMAX_P3C "Enable Pimax P3C driver" DEPENDS Corrosion_FOUND)
+option_with_deps(XRT_BUILD_DRIVER_PIMAX_P3C "Enable Pimax P3C driver" DEPENDS Corrosion_FOUND XRT_MODULE_CONSTELLATION_TRACKING XRT_FEATURE_SLAM)
 option(XRT_BUILD_DRIVER_SIMULATED "Enable simulated driver" ON)
 
 option(XRT_BUILD_SAMPLES "Enable compiling sample code implementations that will not be linked into any final targets" ON)
