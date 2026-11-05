@@ -129,6 +129,7 @@ impl CameraSource {
         } else {
             self.on_visual_frame(&header, &band);
         }
+        trace!("finished processing frame: {timestamp_ns}");
     }
 
     fn on_ir_frame(&mut self, header: &FrameHeader, band: &FrameRef) {
