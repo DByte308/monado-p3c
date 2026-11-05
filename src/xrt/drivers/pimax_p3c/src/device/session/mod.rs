@@ -13,6 +13,7 @@ use pimax_protocol::log::LogStream;
 use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream};
 
 const REFRESH_HZ_ENV: &str = "PIMAX_REFRESH_HZ";
+const CAMERA_HZ_ENV: &str = "PIMAX_CAMERA_HZ";
 
 fn default_refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
     match model {
@@ -27,6 +28,10 @@ fn default_refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
 }
 pub fn refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
     option_num(REFRESH_HZ_ENV, default_refresh_hz(model) as i64) as u8
+}
+
+pub fn camera_hz() -> u8 {
+    option_num(CAMERA_HZ_ENV, 50) as u8
 }
 
 pub struct Interfaces {

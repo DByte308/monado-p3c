@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU16, Ordering};
 use pimax_protocol::cmd::set_camera_settings::CmdSetCameraSettings;
+use crate::device::session::camera_hz;
 
 pub struct CameraSettings {
     exposure_visual_us: AtomicU16,
@@ -21,6 +22,7 @@ impl CameraSettings {
     pub fn to_cmd(&self) -> CmdSetCameraSettings {
         let clamp = |v: &AtomicU16, (lo, hi): (u16, u16)| v.load(Ordering::Relaxed).clamp(lo, hi);
         CmdSetCameraSettings {
+            camera_hz: camera_hz(),
             exposure_visual_us: clamp(&self.exposure_visual_us, Self::EXPOSURE_VISUAL_RANGE),
             analog_gain_visual: clamp(&self.gain_visual, Self::GAIN_VISUAL_RANGE),
             exposure_ir_us: clamp(&self.exposure_ir_us, Self::EXPOSURE_IR_RANGE),

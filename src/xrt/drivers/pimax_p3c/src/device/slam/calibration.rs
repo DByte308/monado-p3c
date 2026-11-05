@@ -1,8 +1,8 @@
 use crate::xrt::math::{matrix_4x4_from_pose, pose_from_rotation_vector, pose_from_rt, pose_invert, pose_transform};
 use crate::xrt::*;
 use pimax_protocol::calibration::{CameraCalibration, SlamCalibration};
+use crate::device::session::camera_hz;
 
-pub const CAMERA_HZ: f64 = 25.0;
 pub const IMU_HZ: f64 = 500.0;
 
 /// Random-walk figures the document does not carry. Basalt's own defaults, which are loose
@@ -35,7 +35,7 @@ pub fn to_slam_calibration(doc: &SlamCalibration) -> t_slam_calibration {
         out.cams[i] = t_slam_camera_calibration {
             base: camera_calibration(cam),
             T_imu_cam: matrix_4x4_from_pose(&camera_in_imu(doc, cam)),
-            frequency: CAMERA_HZ,
+            frequency: (camera_hz() / 2) as f64,
         };
     }
     out

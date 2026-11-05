@@ -235,7 +235,7 @@ dependencies = [
 [[package]]
 name = "pimax-protocol"
 version = "0.1.0"
-source = "git+https://gitlab.freedesktop.org/ultradev/pimax-protocol.git#7801af68cad95c31ac81ee41902197f71574497f"
+source = "git+https://gitlab.freedesktop.org/ultradev/pimax-protocol.git?rev=00e0f995f000497701e721b33e429bde37c08e48#00e0f995f000497701e721b33e429bde37c08e48"
 dependencies = [
  "flate2",
  "int-enum",

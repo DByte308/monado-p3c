@@ -16,8 +16,7 @@ use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream, Imu
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
-use std::thread::{JoinHandle, sleep};
-use std::time::Duration;
+use std::thread::JoinHandle;
 
 pub struct Identity {
     pub serial: String,
@@ -26,7 +25,7 @@ pub struct Identity {
 
 pub fn identify(cmd: &CommandDevice, model: PimaxP3CHmdDisplay) -> Option<Identity> {
     let serial = cmd
-        .query(&CmdReadSn)
+        .query(&CmdReadSn(PimaxSubDevice::Hmd))
         .inspect_err(|e| error!("could not read the serial number: {e}"))
         .ok()?;
     Some(Identity {
