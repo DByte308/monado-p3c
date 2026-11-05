@@ -16,7 +16,8 @@ use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream, Imu
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
-use std::thread::JoinHandle;
+use std::thread::{sleep, JoinHandle};
+use std::time::Duration;
 
 pub struct Identity {
     pub serial: String,
@@ -102,6 +103,9 @@ pub fn bring_up(interfaces: Interfaces, serial: &str) -> BringUp {
     if let Some(s) = controller_status_stream.as_mut() {
         s.set_format(controller_left, controller_right);
     }
+
+    // Give the display and other stuff time to start up
+    sleep(Duration::from_secs(5));
 
     BringUp {
         calibration,
