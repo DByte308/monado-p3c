@@ -142,6 +142,7 @@ impl CameraSource {
 
     fn on_visual_frame(&mut self, header: &FrameHeader, band: &FrameRef) {
         self.visual_exposure.update(&self.tracking, header, &band.cams(0, self.visual_sinks.len()));
+        trace!("pushing frame to SLAM tracker");
         push_cams(band, &self.visual_sinks);
     }
 }
