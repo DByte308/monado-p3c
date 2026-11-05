@@ -118,6 +118,7 @@ impl CameraSource {
 
     fn on_frame(&mut self, captured: *mut xrt_frame) {
         let (data, size) = unsafe { ((*captured).data, (*captured).size) };
+        trace!("received frame: {:?}", unsafe { std::slice::from_raw_parts(data, size.min(HEADER_LEN)) });
         let Some(header) = FrameHeader::parse(unsafe { std::slice::from_raw_parts(data, size.min(HEADER_LEN)) }) else {
             return;
         };

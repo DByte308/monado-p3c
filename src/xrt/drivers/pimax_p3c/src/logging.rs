@@ -36,3 +36,4 @@ macro_rules! error { ($($arg:tt)*) => { log_at!(U_LOGGING_ERROR, $($arg)*) }; }
 macro_rules! warn { ($($arg:tt)*) => { log_at!(U_LOGGING_WARN, $($arg)*) }; }
 macro_rules! info { ($($arg:tt)*) => { log_at!(U_LOGGING_INFO, $($arg)*) }; }
 macro_rules! debug { ($($arg:tt)*) => { log_at!(U_LOGGING_DEBUG, $($arg)*) }; }
+macro_rules! trace { ($($arg:tt)*) => { log_at!(U_LOGGING_TRACE, $($arg)*) }; }
