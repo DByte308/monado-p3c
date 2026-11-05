@@ -12,6 +12,8 @@ use crate::xrt::{xrt_device, xrt_prober};
 use session::Interfaces;
 use session::bringup;
 use std::sync::Arc;
+use std::thread::sleep;
+use std::time::Duration;
 
 pub(crate) fn create_devices(xp: *mut xrt_prober, interfaces: Interfaces) -> Vec<*mut xrt_device> {
     let Some(identity) = bringup::identify(&interfaces.cmd, interfaces.model) else {
@@ -35,6 +37,9 @@ pub(crate) fn create_devices(xp: *mut xrt_prober, interfaces: Interfaces) -> Vec
 
     let tracking = Arc::new(Tracking::new(config.display_in_imu()));
     let usb_threads = headset.sessions.start(tracking.clone());
+
+    // Give the display and other stuff time to start up
+    sleep(Duration::from_secs(5));
 
     let (hmd, controllers) = hmd::create(
         xp,

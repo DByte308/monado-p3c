@@ -2,7 +2,7 @@ use super::command::CommandSession;
 use super::log::LogSession;
 use super::status::StatusSession;
 use super::usb_thread::UsbThreads;
-use super::{calibration, extras, refresh_hz, video, Interfaces};
+use super::{Interfaces, calibration, extras, refresh_hz, video};
 use crate::device::hmd::PimaxP3CHmdDisplay;
 use crate::device::tracking::Tracking;
 
@@ -16,7 +16,7 @@ use pimax_protocol::{CommandDevice, ControllerStatusStream, HmdStatusStream, Imu
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
-use std::thread::{sleep, JoinHandle};
+use std::thread::{JoinHandle, sleep};
 use std::time::Duration;
 
 pub struct Identity {
@@ -35,7 +35,10 @@ pub fn identify(cmd: &CommandDevice, model: PimaxP3CHmdDisplay) -> Option<Identi
     })
 }
 
-fn resolve_crystal_super_engine(cmd: &CommandDevice, model: PimaxP3CHmdDisplay) -> PimaxP3CHmdDisplay {
+fn resolve_crystal_super_engine(
+    cmd: &CommandDevice,
+    model: PimaxP3CHmdDisplay,
+) -> PimaxP3CHmdDisplay {
     if model != PimaxP3CHmdDisplay::CrystalSuper50PPD {
         return model;
     }
@@ -103,9 +106,6 @@ pub fn bring_up(interfaces: Interfaces, serial: &str) -> BringUp {
     if let Some(s) = controller_status_stream.as_mut() {
         s.set_format(controller_left, controller_right);
     }
-
-    // Give the display and other stuff time to start up
-    sleep(Duration::from_secs(5));
 
     BringUp {
         calibration,
