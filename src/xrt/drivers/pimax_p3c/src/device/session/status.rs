@@ -77,9 +77,11 @@ impl Reports {
         let accel_m_s2 = to_headset_frame_vec(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2).into());
         let gyro_rad_s = to_headset_frame_vec(sample.gyro.map(|dps| dps.to_radians()).into());
 
+        trace!("received HMD status: {device_ns}");
         if let Some(tracking) = self.tracking.slam.get() {
             tracking.push_imu(create_xrt_imu_sample(host_ns, accel_m_s2.into(), gyro_rad_s.into()));
         }
+        trace!("status pushed to SLAM (if available)");
 
         *self.tracking.hmd_status.lock().unwrap() = Some(Latest {
             status,
