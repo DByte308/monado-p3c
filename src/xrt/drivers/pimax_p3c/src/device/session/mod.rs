@@ -16,13 +16,13 @@ const REFRESH_HZ_ENV: &str = "PIMAX_REFRESH_HZ";
 
 fn default_refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
     match model {
+        PimaxP3CHmdDisplay::DreamAirSE => 72,
         PimaxP3CHmdDisplay::CrystalLight => 120,
         PimaxP3CHmdDisplay::CrystalSuper50PPD
         | PimaxP3CHmdDisplay::CrystalSuper57PPD
         | PimaxP3CHmdDisplay::CrystalSuperUltrawide
         | PimaxP3CHmdDisplay::CrystalSuperOLED
-        | PimaxP3CHmdDisplay::DreamAir
-        | PimaxP3CHmdDisplay::DreamAirSE => 90,
+        | PimaxP3CHmdDisplay::DreamAir => 90,
     }
 }
 pub fn refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
