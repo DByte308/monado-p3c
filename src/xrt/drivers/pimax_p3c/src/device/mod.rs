@@ -14,6 +14,12 @@ use session::bringup;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
+use crate::util::option_num;
+
+const DISPLAY_WAIT_ENV_SECS: &str = "PIMAX_DISPLAY_WAIT_SECS";
+pub fn display_wait_secs() -> u64 {
+    option_num(DISPLAY_WAIT_ENV_SECS, 5) as u64
+}
 
 pub(crate) fn create_devices(xp: *mut xrt_prober, interfaces: Interfaces) -> Vec<*mut xrt_device> {
     let Some(identity) = bringup::identify(&interfaces.cmd, interfaces.model) else {
@@ -39,7 +45,7 @@ pub(crate) fn create_devices(xp: *mut xrt_prober, interfaces: Interfaces) -> Vec
     let usb_threads = headset.sessions.start(tracking.clone());
 
     // Give the display and other stuff time to start up
-    sleep(Duration::from_secs(5));
+    sleep(Duration::from_secs(display_wait_secs()));
 
     let (hmd, controllers) = hmd::create(
         xp,
