@@ -112,11 +112,23 @@ fn rift_panel(config: &PimaxDeviceConfig) -> u_rift_panel {
 fn rift_eye_profile(config: &PimaxDeviceConfig) -> u_rift_eye_profile {
     let lens = &config.lens[0];
     let distortion = &lens.distortion_param;
+    let chromatic_abberation: [f32; 4] = {
+        let ca = &distortion.chromatic_aberration;
+        match ca.len() {
+            4 => ca[..].try_into().unwrap(),
+            6 => [ca[0], ca[1], ca[3], ca[4]], // Assuming these contain second-order terms, TODO: Handle properly
+            _ => {
+                warn!("Invalid chromatic aberration parameters: {:?}", ca);
+                // Better to not correct aberrations than crash on startup
+                [0.; 4]
+            },
+        }
+    };
     u_rift_eye_profile {
         eye_relief_m: 0.,
         k: distortion.k.as_ptr(),
         k_count: distortion.k.len() as i32,
-        chromatic_abberation: distortion.chromatic_aberration[..].try_into().unwrap(),
+        chromatic_abberation,
         max_r: distortion.max_radius,
         meters_per_tan_angle: lens.meters_per_tan_angle_at_center,
     }
