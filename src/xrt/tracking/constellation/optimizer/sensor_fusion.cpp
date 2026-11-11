@@ -2162,6 +2162,7 @@ struct SensorFusionProblem
 		snapshot.num_keyframes = fusion.num_keyframes;
 		for (uint32_t age = 0; age < fusion.num_keyframes; age++) {
 			const Keyframe &keyframe = fusion.keyframeLocked(age);
+			const auto &preintegration = fusion.preintegrationLocked(age);
 			SnapshotKeyframe &out = snapshot.keyframes[age];
 
 			out.timestamp_ns = keyframe.timestamp_ns;
@@ -2196,21 +2197,30 @@ struct SensorFusionProblem
 			const uint32_t block_idx = fusion.keyframeIdxLocked(age);
 			const auto &pose_block = blocks.keyframes[block_idx];
 			const auto &bias_block = blocks.keyframe_imu_biases[block_idx];
+			const auto &extrinsics_block = blocks.imu_extrinsics;
 
 			/*
 			 * The mask says the solve reached this state, so both blocks were seeded on the way in.
-			 * Checking anyway keeps a logging path from being the thing that trips an assert.
 			 */
-			if (!pose_block.seeded || !bias_block.seeded) {
+			if (!pose_block.seeded || !bias_block.seeded || !extrinsics_block.seeded) {
+				assert(false);                            // unreachable
+				out_device.keyframe_mask &= ~(1u << age); // release mode fallback
 				continue;
 			}
 
 			const PoseWithVelocity<double> pose{pose_block.vec};
 			const ImuBias<double> bias{bias_block.vec};
+			const ImuExtrinsics<double> extrinsics{extrinsics_block.vec};
 
 			SolvedDeviceKeyframe &solved = out.device;
 			solved.Tcv_world_device = pose.toXrtPose();
-			map_vec3_f64(solved.velocity) = pose.velocity;
+			map_vec3_f64(solved.linear_velocity) = pose.velocity;
+			solved.angular_velocity_valid = preintegration.imu_preintegration.body_angular_velocity_valid;
+			map_vec3_f64(solved.angular_velocity) =
+			    // Q_world_model * Q_model_imu = Q_world_imu
+			    (pose.rotation * extrinsics.Q_model_imu) *
+			    // Q_world_imu * Q_imu_vel = Q_world_vel
+			    (preintegration.imu_preintegration.body_angular_velocity - bias.gyro_bias);
 			map_vec3_f64(solved.accel_bias) = bias.accel_bias;
 			map_vec3_f64(solved.gyro_bias) = bias.gyro_bias;
 			map_vec3_f64(solved.accel_scale) = bias.accel_scale;
@@ -2507,6 +2517,7 @@ void
 Device::resetLocked()
 {
 	this->imu_relation_history.clear();
+	this->keyframe_relation_history.clear();
 
 	this->latest_solve = std::nullopt;
 	this->latest_imu_reckon = std::nullopt;
@@ -3060,7 +3071,7 @@ SensorFusion::getTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation 
 		out_relation = entry.relation;
 	}
 
-	SF_TRACE(this, "Used relation history for pose at ts %" PRIi64 ", got result %d", requested_time_ns,
+	SF_TRACE(this, "Used IMU relation history for pose at ts %" PRIi64 ", got result %d", requested_time_ns,
 	         static_cast<int>(result));
 
 	// Convert to OpenXR coordinate space before outputting
@@ -3070,6 +3081,40 @@ SensorFusion::getTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation 
 
 	SF_TRACE(this,
 	         "Pose get from %" PRIi64
+	         " succeeded.\n"
+	         "Pose: %f,%f,%f\t%f,%f,%f,%f\n"
+	         "Velocity: %f,%f,%f\t%f,%f,%f",
+	         requested_time_ns, out_relation.pose.position.x, out_relation.pose.position.y,
+	         out_relation.pose.position.z, out_relation.pose.orientation.x, out_relation.pose.orientation.y,
+	         out_relation.pose.orientation.z, out_relation.pose.orientation.w, out_relation.linear_velocity.x,
+	         out_relation.linear_velocity.y, out_relation.linear_velocity.z, out_relation.angular_velocity.x,
+	         out_relation.angular_velocity.y, out_relation.angular_velocity.z);
+
+	return;
+}
+
+void
+SensorFusion::getKeyframeTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation &out_relation)
+{
+	out_relation = XRT_SPACE_RELATION_ZERO;
+
+	if (auto keyframe_relation = this->device.keyframe_relation_history.getNearest( //
+	        requested_time_ns,                                                      //
+	        kKeyframeGroupingToleranceNs - 1)) {                                    //
+		out_relation = keyframe_relation->relation;
+
+		SF_TRACE(this, "Used keyframe relation history for pose at ts %" PRIi64, requested_time_ns);
+	} else {
+		return this->getTrackedPose(requested_time_ns, out_relation);
+	}
+
+	// Convert to OpenXR coordinate space before outputting
+	math_pose_convert_from_opencv(&out_relation.pose, &out_relation.pose);
+	math_vec3_convert_from_opencv(&out_relation.linear_velocity, &out_relation.linear_velocity);
+	math_vec3_convert_from_opencv(&out_relation.angular_velocity, &out_relation.angular_velocity);
+
+	SF_TRACE(this,
+	         "Keyframe pose get from %" PRIi64
 	         " succeeded.\n"
 	         "Pose: %f,%f,%f\t%f,%f,%f,%f\n"
 	         "Velocity: %f,%f,%f\t%f,%f,%f",
@@ -3399,24 +3444,57 @@ SensorFusion::tickLocked(bool have_new_input)
 	}
 #endif
 
-	bool device_updated = false;
-	for (uint32_t i = 0; i < snapshot.num_keyframes; i++) {
+	for (uint32_t n = snapshot.num_keyframes; n-- > 0;) {
+		const uint32_t i = n;
+
 		const auto &keyframe = snapshot.keyframes[i];
 
-		// Device has already been updated
-		if (device_updated) {
+		// If the device isn't in this keyframe, skip it
+		if (!(snapshot.device.keyframe_mask & (1u << i))) {
 			continue;
 		}
 
+		xrt_space_relation relation = {
+		    .relation_flags = static_cast<xrt_space_relation_flags>(
+		        XRT_SPACE_RELATION_ORIENTATION_VALID_BIT | XRT_SPACE_RELATION_POSITION_VALID_BIT |
+		        XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT | XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT |
+		        XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT),
+		    .pose = keyframe.device.Tcv_world_device,
+		    .linear_velocity = {},
+		    .angular_velocity = {},
+		};
+		map_vec3(relation.linear_velocity) = map_vec3_f64(keyframe.device.linear_velocity).cast<float>();
+		map_vec3(relation.angular_velocity) = map_vec3_f64(keyframe.device.angular_velocity).cast<float>();
+
+		// If this keyframe has no exact angular velocity, just rely on the IMU relation history.
+		if (!keyframe.device.angular_velocity_valid) {
+			continue;
+		}
+
+		bool success = this->device.keyframe_relation_history.pushOrUpdate(
+		    {
+		        .relation = relation,
+		        .timestamp = keyframe.timestamp_ns,
+		    },
+		    true);
+
+		if (!success) {
+			SF_DEBUG(this, "Failed to write keyframe relation at ts %" PRId64, keyframe.timestamp_ns);
+		}
+	}
+
+	for (uint32_t i = 0; i < snapshot.num_keyframes; i++) {
+		const auto &keyframe = snapshot.keyframes[i];
+
 		// If the device isn't in this keyframe, skip it
-		if (!(snapshot.device.keyframe_mask & (1 << i))) {
+		if (!(snapshot.device.keyframe_mask & (1u << i))) {
 			continue;
 		}
 
 		this->device.latest_solve = DeviceSolveState{
 		    .time_ns = keyframe.timestamp_ns,
 		    .Tcv_world_device = keyframe.device.Tcv_world_device,
-		    .world_velocity = keyframe.device.velocity,
+		    .world_velocity = keyframe.device.linear_velocity,
 		    .imu_calibration =
 		        {
 		            .accel_bias = keyframe.device.accel_bias,
@@ -3444,9 +3522,9 @@ SensorFusion::tickLocked(bool have_new_input)
 			        this->device.id, keyframe.timestamp_ns);
 		}
 
-		device_updated = true;
-
 		SF_DEBUG(this, "Got new solved pose for device %d at %" PRIi64, this->device.id, keyframe.timestamp_ns);
+
+		break;
 	}
 
 	SF_DEBUG(this, "Solved system in %zu iterations, %.3f -> %.3f sigma RMS over %d residuals (%s). Report: %s",
