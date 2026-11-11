@@ -3,6 +3,7 @@ use pimax_protocol::camera::{CAM_H, CAM_W, FrameHeader, N_CAMS};
 
 use std::cell::UnsafeCell;
 use std::ptr::{self, NonNull};
+use monado_sys::{u_frame_create_roi, xrt_format, xrt_frame, xrt_frame_context, xrt_frame_context_destroy_nodes, xrt_frame_reference, xrt_frame_sink, xrt_offset, xrt_rect, xrt_sink_push_frame, xrt_size};
 
 /// Join every thread that pushes into the graph before dropping it. Nodes are broken apart
 /// newest first, so add a source after the sinks it feeds.

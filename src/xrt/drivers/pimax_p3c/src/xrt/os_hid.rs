@@ -1,7 +1,7 @@
-use crate::xrt::{os_hid_destroy, os_hid_device, os_hid_read, os_hid_write};
 use pimax_protocol::HidTransport;
 use std::io;
 use std::ptr::NonNull;
+use monado_sys::{os_hid_destroy, os_hid_device, os_hid_read, os_hid_write};
 
 pub struct OsHid(NonNull<os_hid_device>);
 

@@ -1,4 +1,4 @@
-use crate::xrt::u_file_get_config_dir;
+use monado_sys::u_file_get_config_dir;
 use std::ffi::{CStr, c_char};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

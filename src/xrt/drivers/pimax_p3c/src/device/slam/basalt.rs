@@ -1,10 +1,9 @@
-use crate::xrt::math::pose_from_isometry;
-use crate::xrt::*;
-
 use serde_json::{Value, json};
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::{fs, io, process};
+use monado_sys::math::pose_from_isometry;
+use monado_sys::{t_camera_distortion_model, t_slam_calibration};
 
 const VIO_CONFIG: &str = include_str!("basalt_vio_config.json");
 pub struct ConfigFiles {

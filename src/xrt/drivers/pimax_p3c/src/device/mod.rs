@@ -8,7 +8,7 @@ mod tracking;
 
 use crate::device::hmd::distortion::PimaxDeviceConfig;
 use crate::device::tracking::Tracking;
-use crate::xrt::{xrt_device, xrt_prober};
+use monado_sys::{xrt_device, xrt_prober};
 use session::Interfaces;
 use session::bringup;
 use std::sync::Arc;

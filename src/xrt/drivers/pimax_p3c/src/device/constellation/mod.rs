@@ -6,7 +6,6 @@ pub use blobs::BLOB_DUMP_ENV;
 
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
-use crate::xrt::*;
 use blobs::BlobTee;
 use led_model::LedModel;
 use pimax_protocol::calibration::SlamCalibration;
@@ -14,6 +13,7 @@ use slot::Slot;
 
 use std::ptr;
 use std::sync::{Arc, Weak};
+use monado_sys::{t_constellation_tracker_tracking_source, xrt_frame_sink, XRT_TRACKING_MAX_CAMS, t_constellation_tracker_params, t_constellation_tracker_flags, t_constellation_tracker_camera, t_constellation_tracker, t_constellation_tracker_create, xrt_space_relation, xrt_pose_covariance};
 
 /// Basalt's hard-coded `g` (`basalt/utils/imu_types.h`), which its world is built around.
 const BASALT_GRAVITY_M_S2: f64 = 9.81;

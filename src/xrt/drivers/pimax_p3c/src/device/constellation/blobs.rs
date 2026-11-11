@@ -1,10 +1,10 @@
 use crate::util::option_str;
-use crate::xrt::*;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::ptr;
 use std::sync::{Arc, Mutex};
+use monado_sys::{t_blob_observation, t_blob_sink, t_blobwatch, t_constellation_tracker_camera, t_constellation_tracker_tracking_source, t_rift_blobwatch_create, t_rift_blobwatch_params, u_sink_simple_queue_create, xrt_frame_context, xrt_frame_sink};
 
 /// The dump's format is what `scripts/led_layout.py` reads.
 pub const BLOB_DUMP_ENV: &str = "PIMAX_BLOB_DUMP";

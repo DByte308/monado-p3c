@@ -2,13 +2,13 @@ mod pose;
 
 use crate::device::constellation::led_model::LedModel;
 use crate::util::create_xrt_imu_sample;
-use crate::xrt::*;
 
 use super::Hand;
 
-use crate::xrt::math::{pose_transform_point, quat_rotate_vec3};
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
+use monado_sys::{t_constellation_device_id_t, t_constellation_tracker, t_constellation_tracker_device, xrt_imu_sink, xrt_pose, XRT_CONSTELLATION_INVALID_DEVICE_ID, t_constellation_tracker_device_params, t_constellation_tracker_add_device, xrt_sink_push_imu, t_constellation_tracker_sample};
+use monado_sys::math::{pose_transform_point, quat_rotate_vec3};
 
 #[repr(C)]
 pub struct Slot {
@@ -23,7 +23,9 @@ pub struct Slot {
 impl Slot {
     fn new(hand: Hand, tracker: *mut t_constellation_tracker, t_imu_device: xrt_pose) -> Box<Self> {
         Box::new(Slot {
-            base: t_constellation_tracker_device { push_constellation_tracker_sample: Some(slot_push_sample) },
+            base: t_constellation_tracker_device {
+                push_constellation_tracker_sample: Some(slot_push_sample),
+            },
             tracker,
             imu_sink: AtomicPtr::new(ptr::null_mut()),
             t_imu_device,
@@ -43,20 +45,26 @@ impl Slot {
             led_model: model.as_tracker_model(),
             imu_sink: ptr::null_mut(),
         };
-        let ret = unsafe { t_constellation_tracker_add_device(tracker, &mut params, &mut slot.base, &mut slot.id) };
+        let ret = unsafe {
+            t_constellation_tracker_add_device(tracker, &mut params, &mut slot.base, &mut slot.id)
+        };
         if ret != 0 {
             error!("t_constellation_tracker_add_device({hand:?}) failed ({ret})");
             return None;
         }
         slot.imu_sink.store(params.imu_sink, Ordering::Release);
-        info!("{hand:?} controller added to the constellation tracker as device {}", slot.id);
+        info!(
+            "{hand:?} controller added to the constellation tracker as device {}",
+            slot.id
+        );
         Some(slot)
     }
 
     pub fn push_imu(&self, timestamp_ns: i64, accel_m_s2: [f64; 3], gyro_rad_s: [f64; 3]) {
         let sink = self.imu_sink.load(Ordering::Acquire);
         if !sink.is_null() {
-            let mut sample = create_xrt_imu_sample(timestamp_ns, accel_m_s2.into(), gyro_rad_s.into());
+            let mut sample =
+                create_xrt_imu_sample(timestamp_ns, accel_m_s2.into(), gyro_rad_s.into());
             unsafe { xrt_sink_push_imu(sink, &mut sample) };
         }
     }

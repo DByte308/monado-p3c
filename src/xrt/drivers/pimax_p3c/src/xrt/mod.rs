@@ -1,7 +1,4 @@
-//! Monado's bindings, plus the safe wrappers this driver needs.
-
-// TODO: Replace with imports of monado_sys at usage sites
-pub use monado_sys::*;
+//! Additional monado wrappers not included in monado-sys. TODO: Should skew_tracker be there?
 
 pub mod os_hid;
 pub mod skew_tracker;

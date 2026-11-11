@@ -1,11 +1,8 @@
-use crate::xrt::{
-    u_compute_distortion_rift_fov, u_rift_eye_profile, u_rift_panel, xrt_device, xrt_fov, xrt_pose,
-    xrt_quat, xrt_result, xrt_result_t, xrt_uv_triplet, xrt_vec2, xrt_vec3,
-};
 use serde::Deserialize;
 use super::{PimaxHmd, PimaxP3CHmdDisplay};
 use crate::config;
 use std::mem::swap;
+use monado_sys::{u_compute_distortion_rift_fov, u_rift_eye_profile, u_rift_panel, xrt_device, xrt_fov, xrt_pose, xrt_quat, xrt_result, xrt_result_t, xrt_uv_triplet, xrt_vec2, xrt_vec3};
 
 #[derive(Deserialize)]
 pub struct PimaxDeviceConfig {

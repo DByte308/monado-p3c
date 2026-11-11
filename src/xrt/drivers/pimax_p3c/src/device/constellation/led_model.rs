@@ -1,9 +1,8 @@
 use super::Hand;
 use crate::config;
-use crate::xrt;
-use crate::xrt::*;
 use serde::Deserialize;
-
+use monado_sys::{t_constellation_tracker_led, xrt_pose, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE, xrt_matrix_4x4, xrt_vec3, t_constellation_led_id_it, t_constellation_tracker_led_model, t_constellation_tracker_led_model_match_parameters};
+use monado_sys::math::pose_from_isometry;
 
 #[derive(Deserialize)]
 struct LedModelFile {
@@ -44,7 +43,7 @@ impl LedModel {
         }
         // The file is row-major while `xrt_matrix_4x4` is column-major.
         let column_major = std::array::from_fn(|i| file.imu_to_device[(i % 4) * 4 + i / 4]);
-        let imu_to_device = xrt::math::pose_from_isometry(xrt_matrix_4x4 { v: column_major });
+        let imu_to_device = pose_from_isometry(xrt_matrix_4x4 { v: column_major });
         let visibility_angle = file.visibility_angle_deg.to_radians();
 
         let leds = file

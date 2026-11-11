@@ -1,5 +1,5 @@
+use monado_sys::{m_relation_chain_push_pose, m_relation_chain_push_relation, m_relation_chain_resolve, t_constellation_tracker_get_tracked_pose, xrt_relation_chain, xrt_space_relation};
 use super::Slot;
-use crate::xrt::*;
 
 impl Slot {
     fn fused(&self, when_ns: i64) -> Option<xrt_space_relation> {

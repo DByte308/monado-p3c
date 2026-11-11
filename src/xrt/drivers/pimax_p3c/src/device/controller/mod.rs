@@ -3,9 +3,9 @@ mod inputs;
 use crate::device::constellation::Hand;
 use crate::device::tracking::{ControllerHapticFrame, Tracking};
 use crate::util::set_str;
-use crate::xrt::*;
 
 use std::sync::Arc;
+use monado_sys::{u_device_populate_function_pointers, xrt_device, xrt_device_name, xrt_device_type, xrt_input_name, xrt_output, xrt_output_name, xrt_output_value, xrt_output_value_type, xrt_result, xrt_result_t, xrt_space_relation, xrt_tracking_origin};
 
 #[repr(C)]
 pub struct PimaxController {

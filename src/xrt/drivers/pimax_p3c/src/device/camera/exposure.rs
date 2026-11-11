@@ -2,10 +2,10 @@ use crate::device::camera::auto_exposure;
 use crate::device::camera::camera_settings::CameraSettings;
 use crate::device::camera::frame::FrameRef;
 use crate::device::tracking::Tracking;
-use crate::xrt::*;
 use pimax_protocol::camera::{FrameHeader, N_CAMS};
 
 use std::ffi::CString;
+use monado_sys::{u_aeg_step, u_aeg_strategy, u_autoexpgain, u_autoexpgain_add_vars, u_autoexpgain_create_with_steps, u_autoexpgain_destroy, u_autoexpgain_get_exposure, u_autoexpgain_get_gain, u_autoexpgain_update, u_var_add_root, u_var_remove_root};
 
 const AEG_FRAME_DELAY: i32 = 2;
 const AEG_STEPS: [u_aeg_step; 5] = [

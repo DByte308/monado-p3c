@@ -8,11 +8,10 @@ use crate::device::session::bringup::Identity;
 use crate::device::session::usb_thread::UsbThreads;
 use crate::device::tracking::Tracking;
 use crate::util::{option_bool, set_str};
-use crate::xrt::*;
-
-use crate::xrt::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
+use monado_sys::{u_device_populate_function_pointers, xrt_device, xrt_device_name, xrt_device_type, xrt_hmd_parts, xrt_input, xrt_input_name, xrt_prober, xrt_result, xrt_result_t, xrt_space_relation, xrt_space_relation_flags, xrt_tracking_origin, xrt_tracking_type};
+use monado_sys::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO};
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum PimaxP3CHmdDisplay {

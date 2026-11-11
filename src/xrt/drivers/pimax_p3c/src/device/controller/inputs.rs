@@ -1,6 +1,6 @@
 use crate::device::constellation::Hand;
-use crate::xrt::*;
 use pimax_protocol::status::controller::ControllerStatus;
+use monado_sys::{xrt_input, xrt_input_name, xrt_vec2};
 
 pub const LOWER_CLICK: usize = 0;
 pub const LOWER_TOUCH: usize = 1;

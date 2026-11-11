@@ -5,7 +5,6 @@ pub mod frame;
 
 use crate::device::tracking::Tracking;
 use crate::util::now_ns;
-use crate::xrt::*;
 use exposure::{IrAutoExposure, VisualAutoExposure};
 use frame::FrameRef;
 use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
@@ -13,6 +12,7 @@ use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::Arc;
+use monado_sys::{xrt_frame, xrt_frame_context, xrt_frame_sink, xrt_fs, xrt_fs_capture_type, xrt_fs_stream_start, xrt_fs_stream_stop, xrt_prober, xrt_prober_device, xrt_prober_list_video_devices, xrt_prober_open_video_device, xrt_result};
 
 /// About twice a second: how often the USB thread forwards settings, so the previous change
 /// has landed before the next is judged.

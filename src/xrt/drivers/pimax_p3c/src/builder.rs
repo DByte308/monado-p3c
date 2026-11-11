@@ -1,7 +1,7 @@
 use crate::device::hmd::PimaxP3CHmdDisplay;
 use crate::device::session::Interfaces;
 use crate::xrt::os_hid::OsHid;
-use crate::xrt::{
+use monado_sys::{
     cJSON, t_builder, t_builder_open_system_static_roles, t_builder_options, u_device_assign_xdev_roles,
     u_system_devices_get_ht_device_conforming_left, u_system_devices_get_ht_device_conforming_right,
     u_system_devices_get_ht_device_unobstructed_left, u_system_devices_get_ht_device_unobstructed_right,

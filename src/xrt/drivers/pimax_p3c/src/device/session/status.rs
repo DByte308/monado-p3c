@@ -2,7 +2,7 @@ use crate::device::constellation::Hand;
 use crate::device::slam::calibration::to_headset_frame_vec;
 use crate::device::tracking::{Latest, Tracking};
 use crate::util::{create_xrt_imu_sample, now_ns};
-use crate::xrt::MATH_GRAVITY_M_S2;
+use monado_sys::MATH_GRAVITY_M_S2;
 use pimax_protocol::status::controller::ControllerStatus;
 use pimax_protocol::status::hmd::HmdStatus;
 use pimax_protocol::{ControllerStatusStream, Error, HmdStatusStream, ImuPoll};

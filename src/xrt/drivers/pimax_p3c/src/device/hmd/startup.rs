@@ -6,7 +6,7 @@ use crate::device::slam::Slam;
 use crate::device::slam::calibration;
 use crate::device::tracking::Tracking;
 use crate::util::option_str;
-use crate::xrt::{xrt_device, xrt_prober, xrt_tracking_origin};
+use monado_sys::{xrt_device, xrt_prober, xrt_tracking_origin};
 use pimax_protocol::calibration::SlamCalibration;
 use std::sync::Arc;
 

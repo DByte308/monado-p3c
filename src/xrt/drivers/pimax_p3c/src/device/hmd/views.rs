@@ -1,9 +1,9 @@
+use monado_sys::{u_device_get_view_poses, u_distortion_mesh_fill_in_compute, xrt_blend_mode, xrt_device, xrt_distortion_model, xrt_fov, xrt_matrix_2x2, xrt_matrix_2x2__bindgen_ty_1, xrt_pose, xrt_quat, xrt_result, xrt_result_t, xrt_space_relation, xrt_vec3, xrt_view_type};
 use super::PimaxHmd;
 use crate::device::hmd::distortion::{
     PimaxDeviceConfigDisplay, pimax_compute_distortion, view_fov,
 };
 use crate::device::session::refresh_hz;
-use crate::xrt::*;
 
 pub unsafe fn setup_views(me: &mut PimaxHmd) {
     let PimaxDeviceConfigDisplay {

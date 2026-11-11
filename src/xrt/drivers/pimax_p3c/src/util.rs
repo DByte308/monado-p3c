@@ -1,4 +1,4 @@
-use crate::xrt::{debug_get_bool_option, debug_get_num_option, debug_get_option, os_monotonic_get_ns, xrt_imu_sample, xrt_vec3_f64};
+use monado_sys::{debug_get_bool_option, debug_get_num_option, debug_get_option, os_monotonic_get_ns, xrt_imu_sample, xrt_vec3_f64};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::ptr;

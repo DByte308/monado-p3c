@@ -1,8 +1,8 @@
 use crate::config;
 use crate::builder::{destroy, is_usb};
 use crate::util::option_bool;
-use crate::xrt::math::XRT_POSE_IDENTITY;
-use crate::xrt::{
+use monado_sys::math::XRT_POSE_IDENTITY;
+use monado_sys::{
     VALVE_VID, VIVE_WATCHMAN_DONGLE, VIVE_WATCHMAN_DONGLE_GEN2, XRT_DEVICE_NAME_LEN, cJSON_Delete,
     cJSON_Parse, multi_create_tracking_override, steamvr_lh_create_devices, u_json_get,
     u_json_get_pose, u_json_get_string_into_array, xrt_device, xrt_device_name, xrt_device_type,
