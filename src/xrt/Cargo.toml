@@ -1,0 +1,23 @@
+# Copyright 2026, UltraDev.
+# SPDX-License-Identifier: BSL-1.0
+
+[workspace]
+resolver = "3"
+members = [
+	"rust/monado-build",
+	"rust/monado-sys",
+	"rust/monado-rust",
+	# "drivers/example",
+]
+
+[workspace.package]
+edition = "2024"
+license = "BSL-1.0"
+
+[workspace.dependencies]
+monado-build = { path = "rust/monado-build" }
+monado-sys = { path = "rust/monado-sys" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

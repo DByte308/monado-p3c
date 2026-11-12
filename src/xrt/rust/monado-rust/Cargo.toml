@@ -1,0 +1,15 @@
+[package]
+name = "monado-rust"
+version = "0.1.0"
+description = "Bundles all Rust libs into a single C staticlib, so Rust dependencies (including std) are only included once"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+# example = ["dep:drv-example"]
+
+[dependencies]
+# drv-example = { path = "../../drivers/example", optional = true }

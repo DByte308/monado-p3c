@@ -691,6 +691,44 @@ if(XRT_BUILD_DRIVER_SOLARXR)
 	list(APPEND ENABLED_DRIVERS solarxr)
 endif()
 
+# # Example of how a rust driver is added, will be replaced with the first rust driver
+# if(XRT_BUILD_DRIVER_EXAMPLE)
+# 	list(APPEND MONADO_RUST_DRIVERS example)
+# 	# libraries the driver calls, like target_link_libraries
+# 	list(APPEND MONADO_RUST_LIBRARIES constellation drv_multi)
+# 	if(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE)
+# 		list(APPEND MONADO_RUST_LIBRARIES drv_steamvr_lh)
+# 	endif()
+#
+# 	add_library(drv_example INTERFACE)
+# 	target_link_libraries(drv_example INTERFACE monado_rust)
+# 	list(APPEND ENABLED_HEADSET_DRIVERS example)
+# endif()
+
+if(MONADO_RUST_DRIVERS)
+	corrosion_import_crate(
+		MANIFEST_PATH
+		${PROJECT_SOURCE_DIR}/src/xrt/Cargo.toml
+		CRATES
+		monado-rust
+		FEATURES
+		${MONADO_RUST_DRIVERS}
+		)
+	target_link_libraries(
+		monado_rust-static
+		INTERFACE
+			xrt-interfaces
+			aux_util
+			aux_math
+			aux_tracking
+			tracking-includes
+			target_helpers
+			drv_includes
+			${MONADO_RUST_LIBRARIES}
+		)
+	monado_rust_bindgen_args()
+endif()
+
 if(XRT_BUILD_SAMPLES)
 	# We build the sample driver to make sure it stays valid,
 	# but it never gets linked into a final target.
