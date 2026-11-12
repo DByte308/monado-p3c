@@ -12,7 +12,7 @@ license.workspace = true
 crate-type = ["staticlib"]
 
 [features]
-# example = ["dep:drv-example"]
+pimax_p3c = ["dep:drv-pimax-p3c"]
 
 [dependencies]
-# drv-example = { path = "../../drivers/example", optional = true }
+drv-pimax-p3c = { path = "../../drivers/pimax_p3c", optional = true }

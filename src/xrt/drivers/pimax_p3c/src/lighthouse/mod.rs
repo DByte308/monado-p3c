@@ -49,7 +49,7 @@ fn create_trackers(
     trackers
 }
 
-#[cfg(monado_driver = "udcap")]
+#[cfg(XRT_BUILD_DRIVER_UDCAP)]
 fn create_gloves(trackers: &[*mut xrt_device]) -> Vec<*mut xrt_device> {
     use crate::xrt::udcap_create_devices;
     let (mut left, mut right) = (std::ptr::null_mut(), std::ptr::null_mut());
@@ -208,7 +208,7 @@ pub fn add_devices(
 ) {
     let trackers = create_trackers(xp, devices, cap.saturating_sub(xdevs.len()));
     apply_override(xdevs, &trackers);
-    #[cfg(monado_driver = "udcap")]
+    #[cfg(XRT_BUILD_DRIVER_UDCAP)]
     {
         let gloves = create_gloves(&trackers);
         if xdevs.len() + trackers.len() + gloves.len() <= cap {

@@ -1,10 +1,16 @@
+//! Pimax P3C (Crystal Super/Light, Dream Air/SE) driver
+#![cfg(XRT_BUILD_DRIVER_PIMAX_P3C)]
+
 #[macro_use]
-mod logging;
+extern crate monado_sys;
+
+setup_logging!("PIMAX");
+
 pub mod device;
 pub mod config;
 pub mod xrt;
 mod builder;
 mod util;
 
-#[cfg(monado_driver = "steamvr_lighthouse")]
+#[cfg(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE)]
 mod lighthouse;

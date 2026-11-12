@@ -1,8 +1,0 @@
-#pragma once
-
-#define PIMAX_VID 0x34A4
-
-#define PIMAX_HID_PID_P3C9 0x0018
-#define PIMAX_HID_PID_P3C10 0x0040
-#define PIMAX_HID_PID_K10 0x0042
-#define PIMAX_HID_PID_K11 0x0044

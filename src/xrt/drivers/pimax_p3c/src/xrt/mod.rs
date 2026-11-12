@@ -1,12 +1,7 @@
-#![allow(
-    non_upper_case_globals,
-    non_camel_case_types,
-    non_snake_case,
-    dead_code,
-    clippy::all
-)]
-include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+//! Monado's bindings, plus the safe wrappers this driver needs.
 
-pub mod skew_tracker;
-pub mod math;
+// TODO: Replace with imports of monado_sys at usage sites
+pub use monado_sys::*;
+
 pub mod os_hid;
+pub mod skew_tracker;

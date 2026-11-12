@@ -9,7 +9,7 @@ use crate::xrt::{
     xrt_prober, xrt_prober_device, xrt_prober_lock_list, xrt_prober_open_hid_interface,
     xrt_prober_unlock_list, xrt_result, xrt_result_t, xrt_system_devices, xrt_tracking_origin,
 };
-use crate::{device, xrt};
+use crate::device;
 use pimax_protocol::pimax_device::PimaxP3CDevice;
 use pimax_protocol::{
     CommandDevice, ControllerStatusStream, HmdStatusStream, IFACE_COMMAND, IFACE_DISPLAY_LOG,
@@ -18,6 +18,12 @@ use pimax_protocol::{
 use std::ffi::c_char;
 use std::os::raw::c_int;
 use std::ptr;
+
+const PIMAX_VID: u32 = 0x34A4;
+const PIMAX_HID_PID_P3C9: u32 = 0x0018;
+const PIMAX_HID_PID_P3C10: u32 = 0x0040;
+const PIMAX_HID_PID_K10: u32 = 0x0042;
+const PIMAX_HID_PID_K11: u32 = 0x0044;
 
 pub fn is_usb(dev: *mut xrt_prober_device, vendor_id: u32, product_id: u32) -> bool {
     let dev = unsafe { &*dev };
@@ -32,10 +38,10 @@ pub fn destroy(mut xdev: *mut xrt_device) {
 
 fn model_of(product_id: u32) -> Option<(PimaxP3CDevice, PimaxP3CHmdDisplay)> {
     Some(match product_id {
-        xrt::PIMAX_HID_PID_P3C10 => (pimax_device::P3C10, PimaxP3CHmdDisplay::CrystalSuper50PPD),
-        xrt::PIMAX_HID_PID_P3C9 => (pimax_device::P3C9, PimaxP3CHmdDisplay::CrystalLight),
-        xrt::PIMAX_HID_PID_K10 => (pimax_device::K10, PimaxP3CHmdDisplay::DreamAirSE),
-        xrt::PIMAX_HID_PID_K11 => (pimax_device::K11, PimaxP3CHmdDisplay::DreamAir),
+        PIMAX_HID_PID_P3C10 => (pimax_device::P3C10, PimaxP3CHmdDisplay::CrystalSuper50PPD),
+        PIMAX_HID_PID_P3C9 => (pimax_device::P3C9, PimaxP3CHmdDisplay::CrystalLight),
+        PIMAX_HID_PID_K10 => (pimax_device::K10, PimaxP3CHmdDisplay::DreamAirSE),
+        PIMAX_HID_PID_K11 => (pimax_device::K11, PimaxP3CHmdDisplay::DreamAir),
         _ => return None,
     })
 }
@@ -45,7 +51,7 @@ fn find_main_mcu(
 ) -> Option<(*mut xrt_prober_device, PimaxP3CDevice, PimaxP3CHmdDisplay)> {
     devices.iter().copied().find_map(|d| {
         let dev = unsafe { &*d };
-        if dev.bus != xrt_bus_type::XRT_BUS_TYPE_USB || u32::from(dev.vendor_id) != xrt::PIMAX_VID {
+        if dev.bus != xrt_bus_type::XRT_BUS_TYPE_USB || u32::from(dev.vendor_id) != PIMAX_VID {
             return None;
         }
         model_of(u32::from(dev.product_id)).map(|(ty, model)| (d, ty, model))
@@ -108,7 +114,7 @@ fn create_devices(
     let mut xdevs = device::create_devices(xp, interfaces);
     let fitting = xdevs.len().min(cap);
     xdevs.drain(fitting..).for_each(destroy);
-    #[cfg(monado_driver = "steamvr_lighthouse")]
+    #[cfg(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE)]
     if !xdevs.is_empty() {
         crate::lighthouse::add_devices(xp, devices, &mut xdevs, cap);
     }
