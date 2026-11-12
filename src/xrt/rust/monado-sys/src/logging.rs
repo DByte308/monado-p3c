@@ -1,3 +1,6 @@
+// Copyright 2026, UltraDev.
+// SPDX-License-Identifier: BSL-1.0
+
 //! Logging macros for Rust drivers
 //!
 //! Example usage:

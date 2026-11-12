@@ -1,3 +1,6 @@
+// Copyright 2026, UltraDev.
+// SPDX-License-Identifier: BSL-1.0
+
 use crate::{math_matrix_4x4_isometry_from_pose, math_pose_from_isometry, math_pose_invert, math_pose_transform, math_pose_transform_point, math_quat_exp_so3, math_quat_from_matrix_3x3, math_quat_normalize, math_quat_rotate_vec3, xrt_matrix_3x3, xrt_matrix_4x4, xrt_pose, xrt_quat, xrt_vec3, xrt_vec3_f64};
 
 impl From<[f32; 3]> for xrt_vec3 {
