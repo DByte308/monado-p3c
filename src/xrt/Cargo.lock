@@ -242,6 +242,7 @@ dependencies = [
  "glob",
  "regex",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

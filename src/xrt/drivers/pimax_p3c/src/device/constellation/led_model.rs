@@ -107,12 +107,10 @@ impl LedModel {
         t_constellation_tracker_led_model {
             leds: self.leds.as_mut_ptr(),
             led_count: self.leds.len() as u32,
-            // No self-occlusion modelling; the visibility angle does all the work.
             compute_led_visibility: None,
-            // The PS Sense driver's values, for a controller of about as many LEDs as ours.
             match_parameters: t_constellation_tracker_led_model_match_parameters {
-                min_leds_for_correspondence_search_without_prior: 7,
-                min_leds_for_correspondence_search_with_prior: 5,
+                min_leds_for_correspondence_search_without_prior: 5,
+                min_leds_for_correspondence_search_with_prior: 3,
             },
         }
     }
