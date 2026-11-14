@@ -916,6 +916,9 @@ enum xrt_device_name
 
 	// Hand based controller emulation.
 	XRT_DEVICE_HAND_CTRL_EMU,
+
+	XRT_DEVICE_PIMAX,
+	XRT_DEVICE_PIMAX_CONTROLLER,
 };
 
 /*!
@@ -1524,6 +1527,27 @@ enum xrt_input_name
 	XRT_INPUT_MAGNETRA2_GRIP_POSE                               = XRT_INPUT_NAME(0X150B, POSE),
 	XRT_INPUT_MAGNETRA2_AIM_POSE                                = XRT_INPUT_NAME(0X150C, POSE),
 
+	XRT_INPUT_PIMAX_A_CLICK                                     = XRT_INPUT_NAME(0x1600, BOOLEAN),
+	XRT_INPUT_PIMAX_A_TOUCH                                     = XRT_INPUT_NAME(0x1601, BOOLEAN),
+	XRT_INPUT_PIMAX_B_CLICK                                     = XRT_INPUT_NAME(0x1602, BOOLEAN),
+	XRT_INPUT_PIMAX_B_TOUCH                                     = XRT_INPUT_NAME(0x1603, BOOLEAN),
+	XRT_INPUT_PIMAX_X_CLICK                                     = XRT_INPUT_NAME(0x1604, BOOLEAN),
+	XRT_INPUT_PIMAX_X_TOUCH                                     = XRT_INPUT_NAME(0x1605, BOOLEAN),
+	XRT_INPUT_PIMAX_Y_CLICK                                     = XRT_INPUT_NAME(0x1606, BOOLEAN),
+	XRT_INPUT_PIMAX_Y_TOUCH                                     = XRT_INPUT_NAME(0x1607, BOOLEAN),
+	XRT_INPUT_PIMAX_MENU_CLICK                                  = XRT_INPUT_NAME(0x1608, BOOLEAN),
+	XRT_INPUT_PIMAX_SYSTEM_CLICK                                = XRT_INPUT_NAME(0x1609, BOOLEAN),
+	XRT_INPUT_PIMAX_THUMBSTICK_CLICK                            = XRT_INPUT_NAME(0x160A, BOOLEAN),
+	XRT_INPUT_PIMAX_THUMBSTICK_TOUCH                            = XRT_INPUT_NAME(0x160B, BOOLEAN),
+	XRT_INPUT_PIMAX_THUMBSTICK                                  = XRT_INPUT_NAME(0x160C, VEC2_MINUS_ONE_TO_ONE),
+	XRT_INPUT_PIMAX_TRIGGER_TOUCH                               = XRT_INPUT_NAME(0X160D, BOOLEAN),
+	XRT_INPUT_PIMAX_TRIGGER_VALUE                               = XRT_INPUT_NAME(0X160E, VEC1_ZERO_TO_ONE),
+	XRT_INPUT_PIMAX_SQUEEZE_VALUE                               = XRT_INPUT_NAME(0X160F, VEC1_ZERO_TO_ONE),
+	XRT_INPUT_PIMAX_GRIP_POSE                                   = XRT_INPUT_NAME(0X1610, POSE),
+	XRT_INPUT_PIMAX_AIM_POSE                                    = XRT_INPUT_NAME(0X1611, POSE),
+	XRT_INPUT_PIMAX_VOLUP_CLICK                                 = XRT_INPUT_NAME(0x1612, BOOLEAN),
+	XRT_INPUT_PIMAX_VOLDOWN_CLICK                               = XRT_INPUT_NAME(0x1613, BOOLEAN),
+
 	// clang-format on
 };
 
@@ -1764,6 +1788,8 @@ enum xrt_output_name
 	XRT_OUTPUT_NAME_GENERIC_VIBRATION                           = XRT_OUTPUT_NAME(0x0B00, VIBRATION),
 
 	XRT_OUTPUT_NAME_CONTACTGLOVE2_HAPTIC                        = XRT_OUTPUT_NAME(0x0C00, VIBRATION),
+
+	XRT_OUTPUT_NAME_PIMAX_HAPTIC                                = XRT_OUTPUT_NAME(0x0D00, VIBRATION),
 
 	// clang-format on
 	// Make sure to add a trailing comma to any new entries.

@@ -1,0 +1,49 @@
+{
+	"touch_controller_to_pimax_controller_internal_mndx": {
+		"source_profile": "/interaction_profiles/oculus/touch_controller",
+		"target_profile": "/interaction_profiles/mndx/pimax_controller_internal_mndx",
+		"helpers": [
+			"/helper/controller/identity/output",
+			"/helper/controller/identity/poses",
+			"/helper/controller/identity/squeeze",
+			"/helper/controller/identity/thumbstick",
+			"/helper/controller/identity/abxy",
+			"/helper/controller/identity/menu_and_system",
+			"/helper/controller/identity/trigger",
+			"/helper/controller/touch/no_proximity",
+			"/helper/controller/touch/no_thumbrest",
+			"/helper/controller/touch/stick_and_trigger_touch"
+		]
+	},
+	"generic_controller_to_pimax_controller_internal_mndx": {
+		"source_profile": "/interaction_profiles/khr/generic_controller",
+		"target_profile": "/interaction_profiles/mndx/pimax_controller_internal_mndx",
+		"helpers": [
+			"/helper/controller/generic/to_abxy_controller"
+		]
+	},
+	"simple_to_pimax_controller_internal_mndx": {
+		"source_profile": "/interaction_profiles/khr/simple_controller",
+		"target_profile": "/interaction_profiles/mndx/pimax_controller_internal_mndx",
+		"helpers": [
+			"/helper/controller/identity/menu",
+			"/helper/controller/identity/output",
+			"/helper/controller/identity/poses",
+			"/helper/controller/simple/select_identifier_to_trigger"
+		]
+	},
+	"vive_pro_to_pimax_hmd_internal_mndx": {
+		"source_profile": "/interaction_profiles/htc/vive_pro",
+		"target_profile": "/interaction_profiles/mndx/pimax_hmd_internal_mndx",
+		"bindings": {
+			"/user/head/input/mute_mic": false,
+			"/user/head/input/mute_mic/click": false,
+			"/user/head/input/system": false,
+			"/user/head/input/system/click": false,
+			"/user/head/input/volume_down": true,
+			"/user/head/input/volume_down/click": true,
+			"/user/head/input/volume_up": true,
+			"/user/head/input/volume_up/click": true
+		}
+	}
+}

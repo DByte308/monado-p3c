@@ -34,14 +34,14 @@ impl PimaxController {
         me.base.input_count = inputs::COUNT;
 
         me.outputs = Box::new([xrt_output {
-            name: xrt_output_name::XRT_OUTPUT_NAME_TOUCH_HAPTIC,
+            name: xrt_output_name::XRT_OUTPUT_NAME_PIMAX_HAPTIC,
         }]);
         me.base.outputs = me.outputs.as_mut_ptr();
         me.base.output_count = 1;
 
         me.base.tracking_origin = tracking_origin;
 
-        me.base.name = xrt_device_name::XRT_DEVICE_TOUCH_CONTROLLER;
+        me.base.name = xrt_device_name::XRT_DEVICE_PIMAX_CONTROLLER;
         me.base.device_type = match hand {
             Hand::Left => xrt_device_type::XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER,
             Hand::Right => xrt_device_type::XRT_DEVICE_TYPE_RIGHT_HAND_CONTROLLER,
@@ -88,7 +88,7 @@ unsafe extern "C" fn set_output(
     output: xrt_output_name,
     value: *const xrt_output_value,
 ) -> xrt_result_t {
-    if output != xrt_output_name::XRT_OUTPUT_NAME_TOUCH_HAPTIC {
+    if output != xrt_output_name::XRT_OUTPUT_NAME_PIMAX_HAPTIC {
         return xrt_result::XRT_ERROR_OUTPUT_UNSUPPORTED;
     }
     // IPC messages are packed, so the value may not be aligned.

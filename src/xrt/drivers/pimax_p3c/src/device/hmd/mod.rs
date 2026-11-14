@@ -54,7 +54,7 @@ impl PimaxP3CHmdDisplay {
 pub struct PimaxHmd {
     base: xrt_device, // must be first
     hmd_parts: Box<xrt_hmd_parts>,
-    inputs: Box<[xrt_input; 1]>,
+    inputs: Box<[xrt_input; 3]>,
     tracking_origin: Box<xrt_tracking_origin>,
 
     model: PimaxP3CHmdDisplay,
@@ -76,7 +76,7 @@ pub fn create(
     let mut me = Box::new(PimaxHmd {
         base: unsafe { std::mem::zeroed() },
         hmd_parts: Box::new(unsafe { std::mem::zeroed() }),
-        inputs: Box::new([unsafe { std::mem::zeroed() }]),
+        inputs: Box::new(unsafe { std::mem::zeroed() }),
         tracking_origin: Box::new(unsafe { std::mem::zeroed() }),
         model: identity.model,
         config,
@@ -117,15 +117,19 @@ impl PimaxHmd {
         self.base.hmd = &mut *self.hmd_parts;
         self.hmd_parts.view_count = 2;
         self.base.inputs = self.inputs.as_mut_ptr();
-        self.base.input_count = 1;
+        self.base.input_count = 3;
         self.inputs[0].name = xrt_input_name::XRT_INPUT_GENERIC_HEAD_POSE;
         self.inputs[0].active = true;
+        self.inputs[1].name = xrt_input_name::XRT_INPUT_PIMAX_VOLUP_CLICK;
+        self.inputs[1].active = true;
+        self.inputs[2].name = xrt_input_name::XRT_INPUT_PIMAX_VOLDOWN_CLICK;
+        self.inputs[2].active = true;
         self.base.tracking_origin = Box::as_mut_ptr(&mut self.tracking_origin);
         set_str(&mut self.tracking_origin.name, "Pimax Tracking Origin");
         self.tracking_origin.type_ = xrt_tracking_type::XRT_TRACKING_TYPE_NONE;
         self.tracking_origin.initial_offset = XRT_POSE_IDENTITY;
 
-        self.base.name = xrt_device_name::XRT_DEVICE_GENERIC_HMD;
+        self.base.name = xrt_device_name::XRT_DEVICE_PIMAX;
         self.base.device_type = xrt_device_type::XRT_DEVICE_TYPE_HMD;
         set_str(&mut self.base.str_, identity.model.display_name());
         set_str(&mut self.base.serial, &identity.serial);
@@ -135,7 +139,8 @@ impl PimaxHmd {
                 &mut self.base,
                 Some(pimax_get_tracked_pose),
                 Some(pimax_destroy),
-            )
+            );
+            self.base.update_inputs = Some(pimax_update_inputs);
         };
         self.base.get_view_poses = Some(views::pimax_get_view_poses);
     }
@@ -149,6 +154,20 @@ impl PimaxHmd {
             xrt_tracking_type::XRT_TRACKING_TYPE_NONE
         };
     }
+}
+
+unsafe extern "C" fn pimax_update_inputs(
+    xdev: *mut xrt_device,
+) -> xrt_result_t {
+    let me = unsafe { &mut *(xdev as *mut PimaxHmd) };
+    let Some(status) = *me.tracking.hmd_status.lock().unwrap() else {
+        me.inputs[1].value.boolean = false;
+        me.inputs[2].value.boolean = false;
+        return xrt_result_t::XRT_SUCCESS;
+    };
+    me.inputs[1].value.boolean = status.status.buttons.volume_up();
+    me.inputs[2].value.boolean = status.status.buttons.volume_down();
+    xrt_result_t::XRT_SUCCESS
 }
 
 unsafe extern "C" fn pimax_get_tracked_pose(
