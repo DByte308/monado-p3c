@@ -139,6 +139,7 @@ public: // Fields
 	//! The covariance of @ref Txr_world_cam, if the tracking origin reports one, otherwise the pose is exact.
 	std::optional<xrt_pose_covariance> Txr_world_cam_covariance{std::nullopt};
 
+	std::array<t_constellation_device_id_t, XRT_CONSTELLATION_MAX_DEVICES> device_ids_by_distance{};
 	std::array<DeviceState, XRT_CONSTELLATION_MAX_DEVICES> device_states{};
 	uint32_t device_count{};
 
