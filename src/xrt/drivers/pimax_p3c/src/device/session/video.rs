@@ -8,8 +8,23 @@ use std::time::{Duration, Instant};
 
 const CAMERA_SETTINGS_INTERVAL: Duration = Duration::from_millis(500);
 
+const GPU_ENV: &str = "PIMAX_GPU";
+
+/// `PIMAX_GPU`: `nvidia` (default) or `amd`.
+fn gpu_type() -> GpuType {
+    match crate::util::option_str(GPU_ENV).map(|v| v.trim().to_ascii_lowercase()) {
+        None => GpuType::Nvidia,
+        Some(v) if v.is_empty() || v == "nvidia" => GpuType::Nvidia,
+        Some(v) if v == "amd" => GpuType::Amd,
+        Some(v) => {
+            warn!("{GPU_ENV}={v}: expected nvidia or amd; using nvidia");
+            GpuType::Nvidia
+        }
+    }
+}
+
 pub(super) fn start_video(cmd: &CommandDevice, rate_hz: u8) -> Result<(), Error> {
-    cmd.query(&CmdVideoCtrl::SetWorkMode(GpuType::Nvidia))?;
+    cmd.query(&CmdVideoCtrl::SetWorkMode(gpu_type()))?;
     match cmd.query(&CmdGetVideoCtrlInfo) {
         Ok(payload) => debug!("GetVideoCtrlInfo -> {payload:02X?}"),
         Err(e) => warn!("GetVideoCtrlInfo: {e}"),
