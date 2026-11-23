@@ -1,4 +1,5 @@
 pub mod camera;
+pub mod eye;
 mod constellation;
 mod controller;
 pub mod hmd;

@@ -7,6 +7,9 @@ use monado_sys::{u_compute_distortion_rift_fov, u_rift_eye_profile, u_rift_panel
 #[derive(Deserialize)]
 pub struct PimaxDeviceConfig {
     pub displays: [PimaxDeviceConfigDisplay; 1],
+    /// Per-level corrections to `lens[0].separation` (Ultrawide: [0, -0.0045]).
+    #[serde(default)]
+    pub lens_separation_level_offsets: Vec<f32>,
     pub render: PimaxDeviceConfigRender,
     pub lens: [PimaxDeviceConfigLens; 1],
     q_d2i: [f32; 4],
@@ -55,6 +58,9 @@ pub struct PimaxDeviceConfigDisplay {
 
 #[derive(Deserialize)]
 pub struct PimaxDeviceConfigLens {
+    /// Distance between the two lens optical centres, metres (before the level offset).
+    #[serde(default)]
+    pub separation: f32,
     #[serde(alias = "MetersPerTanAngleAtCenter")]
     pub meters_per_tan_angle_at_center: f32,
     pub v_center_off: f32,
@@ -100,10 +106,27 @@ fn rift_panel(config: &PimaxDeviceConfig) -> u_rift_panel {
             x: native_width as f32,
             y: native_height as f32,
         },
-        lens_center_separation_m: h_size / 2.,
+        lens_center_separation_m: lens_center_separation(config, h_size),
         lens_center_from_panel_top: v_size / 2. + lens.v_center_off,
         lens_diameter_m: 0.,
     }
+}
+
+/// Lens optical-centre separation used for the distortion model.
+///
+/// The optical centres are not in the middle of each half-panel: on the Crystal Super Ultrawide they sit ~2 mm towards
+/// the nose (sboys3's native-matched profile: 6.38 % of the half width). Placing them mid-panel shifts each eye's image
+/// ~3 deg outwards -> ~6 deg vergence error -> the eyes never fuse. `separation` plus the last level offset reproduces
+/// the measured value (0.07331 - 0.0045 = 0.06881 m -> 6.65 %). Override: PIMAX_LENS_SEP_MM.
+fn lens_center_separation(config: &PimaxDeviceConfig, h_size: f32) -> f32 {
+    if let Some(mm) = std::env::var("PIMAX_LENS_SEP_MM").ok().and_then(|v| v.parse::<f32>().ok()) {
+        return mm / 1000.;
+    }
+    let lens = &config.lens[0];
+    if lens.separation <= 0. {
+        return h_size / 2.;
+    }
+    lens.separation + config.lens_separation_level_offsets.last().copied().unwrap_or(0.)
 }
 
 fn rift_eye_profile(config: &PimaxDeviceConfig) -> u_rift_eye_profile {
@@ -167,9 +190,11 @@ pub fn view_fov(config: &PimaxDeviceConfig, view: usize) -> xrt_fov {
     let panel = rift_panel(config);
     let lens_center_v = panel.lens_center_from_panel_top / panel.size_m.y;
 
-    let base = seen_through_lens(config, 1., lens_center_v).x.atan();
-    let fix = config.render.eyes[view].fov_fix_degree.to_radians();
-    let (outward, inward) = ((base + fix).tan(), (base - fix).tan());
+    // Visible extent through the lens on each side of the optical centre (view 1 = unmirrored right eye, so u=1 is
+    // the temporal edge). With the lens off-centre towards the nose the temporal half is the wider one. The eye cant
+    // (fov_fix_degree) is applied to the view pose, not added to the frustum again.
+    let outward = seen_through_lens(config, 1., lens_center_v).x.abs();
+    let inward = seen_through_lens(config, 0., lens_center_v).x.abs();
     let (left, right) = if view == 0 {
         (outward, inward)
     } else {
@@ -195,6 +220,14 @@ pub unsafe extern "C" fn pimax_compute_distortion(
 ) -> xrt_result_t {
     if view >= 2 {
         return xrt_result::XRT_ERROR_INPUT_UNSUPPORTED;
+    }
+
+    // Diagnostic: PIMAX_BLANK_EYE=0|1 blacks out that view (uv outside the image: culled by SteamVR, border colour in
+    // Monado). Tells which physical eye each viewport reaches; the stereo bug could be a swapped eye assignment.
+    if crate::util::option_num("PIMAX_BLANK_EYE", -1) == view as i64 {
+        let off = xrt_vec2 { x: -1., y: -1. };
+        unsafe { *out = xrt_uv_triplet { r: off, g: off, b: off } };
+        return xrt_result::XRT_SUCCESS;
     }
 
     let config = unsafe { &(*(xdev as *mut PimaxHmd)).config };

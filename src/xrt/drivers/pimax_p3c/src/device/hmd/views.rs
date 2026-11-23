@@ -73,13 +73,14 @@ pub unsafe extern "C" fn pimax_get_view_poses(
         x: ipd,
         ..unsafe { *default_eye_relation }
     };
+    let quad = view_type == xrt_view_type::XRT_VIEW_TYPE_QUAD && view_count == 4;
     let ret = unsafe {
         u_device_get_view_poses(
             xdev,
             &eye_relation,
             at_timestamp_ns,
-            view_type,
-            view_count,
+            if quad { xrt_view_type::XRT_VIEW_TYPE_STEREO } else { view_type },
+            if quad { 2 } else { view_count },
             out_head_relation,
             out_fovs,
             out_poses,
@@ -89,12 +90,16 @@ pub unsafe extern "C" fn pimax_get_view_poses(
         return ret;
     }
     let poses = unsafe { std::slice::from_raw_parts_mut(out_poses, view_count as usize) };
+    let fovs = unsafe { std::slice::from_raw_parts_mut(out_fovs, view_count as usize) };
     for (i, pose) in poses.iter_mut().enumerate().take(2) {
         // Rotation about +y: positive turns the left eye's forward vector (-z) towards -x.
         let outwards = if i == 0 { 1. } else { -1. };
+        // PIMAX_CANT_SCALE (percent, default 100) scales the outward view rotation: 0 = no cant, -100 = reversed.
+        let cant = crate::util::option_num("PIMAX_CANT_SCALE", 100) as f32 / 100.;
         let (sin, cos) = (me.config.render.eyes[0]
             .fov_fix_degree
             .to_radians()
+            * cant
             / 2.)
             .sin_cos();
         pose.orientation = xrt_quat {
@@ -104,5 +109,28 @@ pub unsafe extern "C" fn pimax_get_view_poses(
             w: cos,
         };
     }
+    if quad {
+        // Views 2-3 are the foveal inset: centred on the gaze direction (head frame), fixed fine FOV.
+        let gaze = me.eye.as_ref().and_then(|e| {
+            e.touch();
+            e.gaze()
+        });
+        let half = INSET_HALF_FOV_DEG.to_radians();
+        for i in 0..2 {
+            let eye_pos = poses[i].position;
+            poses[2 + i] = xrt_pose {
+                orientation: match &gaze {
+                    Some(g) => crate::device::eye::gaze_pose(g).orientation,
+                    None => poses[i].orientation, // no gaze: inset sits straight ahead in the eye's view
+                },
+                position: eye_pos,
+            };
+            fovs[2 + i] = xrt_fov { angle_left: -half, angle_right: half, angle_up: half, angle_down: -half };
+        }
+    }
     xrt_result::XRT_SUCCESS
 }
+
+/// Foveal inset half-FOV in degrees; about a third of the full view.
+const INSET_HALF_FOV_DEG: f32 = 20.0;
+

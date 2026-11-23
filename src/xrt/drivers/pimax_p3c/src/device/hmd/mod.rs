@@ -62,6 +62,7 @@ pub struct PimaxHmd {
     tracking: Arc<Tracking>,
     cameras: Option<Cameras>,
     usb_threads: UsbThreads,
+    eye: Option<Arc<crate::device::eye::EyeTracker>>,
 }
 
 pub fn create(
@@ -83,6 +84,7 @@ pub fn create(
         tracking: tracking.clone(),
         cameras: None,
         usb_threads,
+        eye: None,
     });
     me.describe(identity);
     unsafe { views::setup_views(&mut me) };
@@ -109,7 +111,14 @@ pub fn create(
         me.cameras = startup::start_cameras(xp, &tracking, calibration);
     }
 
-    (Box::into_raw(me) as *mut xrt_device, controllers)
+    let tracking_origin = me.base.tracking_origin;
+    let mut others = controllers;
+    if option_bool("PIMAX_EYE_TRACKING", true) {
+        let eye = crate::device::eye::EyeTracker::start();
+        others.push(crate::device::eye::create_device(tracking_origin, tracking.clone(), eye.clone()));
+        me.eye = Some(eye);
+    }
+    (Box::into_raw(me) as *mut xrt_device, others)
 }
 
 impl PimaxHmd {
@@ -143,6 +152,8 @@ impl PimaxHmd {
             self.base.update_inputs = Some(pimax_update_inputs);
         };
         self.base.get_view_poses = Some(views::pimax_get_view_poses);
+        // Quad views (context + gaze-following inset) are produced by views.rs.
+        self.base.supported.get_views_quad = option_bool("PIMAX_FOVEATION", true);
     }
 
     fn set_tracking_capabilities(&mut self, slam_up: bool) {
@@ -193,6 +204,13 @@ unsafe extern "C" fn pimax_get_tracked_pose(
 
 unsafe extern "C" fn pimax_destroy(xdev: *mut xrt_device) {
     let mut me = unsafe { Box::from_raw(xdev as *mut PimaxHmd) };
+    let t = std::time::Instant::now();
+    if let Some(eye) = me.eye.take() {
+        eye.shutdown();
+    }
+    info!("destroy: eye tracker stopped after {:?}", t.elapsed());
     drop(me.cameras.take());
+    info!("destroy: cameras stopped after {:?}", t.elapsed());
     me.usb_threads.stop();
+    info!("destroy: usb threads stopped after {:?}", t.elapsed());
 }
