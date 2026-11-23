@@ -44,7 +44,18 @@ pub(super) fn apply_ipd(cmd: &CommandDevice) {
 }
 
 pub(super) fn activate_eye_tracker(cmd: &CommandDevice) -> Result<(), Error> {
-    for r in [
+    if !crate::util::option_bool("PIMAX_EYE_TRACKING", true) {
+        info!("eye tracking disabled (PIMAX_EYE_TRACKING=0): no Vision bring-up");
+        return Ok(());
+    }
+    // Diagnostic: PIMAX_EYE_BRINGUP=0 skips the replayed Vision sequence (only CmdEyeTrackEnable is sent).
+    let replay = if crate::util::option_bool("PIMAX_EYE_BRINGUP", true) {
+        true
+    } else {
+        info!("PIMAX_EYE_BRINGUP=0: skipping the replayed Vision bring-up sequence");
+        false
+    };
+    for r in if !replay { vec![] } else { vec![
         cmd.query(&VisionRaw::<0x3A>(&[0x03])),
         cmd.query(&VisionRaw::<0x3A>(&[0x01])),
         cmd.query(&VisionRaw::<0x3A>(&[0x00])),
@@ -53,7 +64,7 @@ pub(super) fn activate_eye_tracker(cmd: &CommandDevice) -> Result<(), Error> {
         cmd.query(&VisionRaw::<0x1B>(&[0x01])),
         cmd.query(&VisionRaw::<0x5B>(&[0x02, 0x02])),
         cmd.query(&VisionRaw::<0x5A>(&[0x00])),
-    ] {
+    ] } {
         if let Err(e) = r {
             warn!("eye tracking bring-up command failed: {e}");
         }

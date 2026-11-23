@@ -39,6 +39,17 @@ impl ControllerDiag {
     }
 }
 
+/// Diagnostic A/B switch for the HMD IMU per-sample timestamp factor: `PIMAX_IMU_TS_SCALE` (default 1000 = us -> ns;
+/// upstream ae0895d41 used 100).
+fn imu_ts_scale() -> i64 {
+    static S: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *S.get_or_init(|| {
+        let v = crate::util::option_num("PIMAX_IMU_TS_SCALE", 1000);
+        info!("HMD IMU per-sample timestamp scale {v}");
+        v
+    })
+}
+
 fn log_controller_diag(now: i64) {
     let last = DIAG_LAST_NS.load(Ordering::Relaxed);
     if now - (last as i64) < 1_000_000_000 {
@@ -113,7 +124,7 @@ impl OnReport for HmdStatus {
             && let Some(slam) = tracking.slam.get()
         {
             for sample in self.imu {
-                let timestamp_ns = host_ns + (sample.timestamp_us as i64 * 1000) - device_ns;
+                let timestamp_ns = host_ns + (sample.timestamp_us as i64 * imu_ts_scale()) - device_ns;
 
                 let accel_m_s2 =
                     to_headset_frame_vec(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2).into());
