@@ -72,7 +72,7 @@ impl OnReport for HmdStatus {
             && let Some(slam) = tracking.slam.get()
         {
             for sample in self.imu {
-                let timestamp_ns = host_ns + (sample.timestamp_us as i64 * 100) - device_ns;
+                let timestamp_ns = host_ns + (sample.timestamp_us as i64 * 1000) - device_ns;
 
                 let accel_m_s2 =
                     to_headset_frame_vec(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2).into());
