@@ -962,8 +962,11 @@ oxr_session_locate_views(struct oxr_logger *log,
 
 		struct xrt_pose view_pose = data.poses[i];
 
-		bool parallelize_views =
-		    sess->sys->inst->quirks.parallel_views && !math_quat_is_identity(&view_pose.orientation, 0.0001f);
+		// Native inset views (views 2-3 from a device with get_views_quad) are already expressed in head space,
+		// possibly steered by eye tracking, so they must not be parallelized (that would reset their orientation).
+		bool native_inset = xdev->supported.get_views_quad && i >= 2;
+		bool parallelize_views = sess->sys->inst->quirks.parallel_views && !native_inset &&
+		                         !math_quat_is_identity(&view_pose.orientation, 0.0001f);
 
 		if (parallelize_views) {
 			view_pose.orientation = (struct xrt_quat)XRT_QUAT_IDENTITY;

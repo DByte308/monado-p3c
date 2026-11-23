@@ -893,6 +893,19 @@ oxr_system_get_properties(struct oxr_logger *log, struct oxr_system *sys, XrSyst
 	}
 #endif
 
+#ifdef OXR_HAVE_VARJO_foveated_rendering
+	// Foveated rendering = quad views whose inset follows the eye gaze (done by the eyes device / driver).
+	XrSystemFoveatedRenderingPropertiesVARJO *foveated_props = NULL;
+	if (sys->inst->extensions.VARJO_foveated_rendering) {
+		foveated_props = OXR_GET_OUTPUT_FROM_CHAIN(properties, XR_TYPE_SYSTEM_FOVEATED_RENDERING_PROPERTIES_VARJO,
+		                                           XrSystemFoveatedRenderingPropertiesVARJO);
+	}
+
+	if (foveated_props) {
+		foveated_props->supportsFoveatedRendering = oxr_system_get_eye_gaze_support(log, sys->inst);
+	}
+#endif
+
 #ifdef OXR_HAVE_MNDX_force_feedback_curl
 	XrSystemForceFeedbackCurlPropertiesMNDX *force_feedback_props = NULL;
 	if (sys->inst->extensions.MNDX_force_feedback_curl) {
