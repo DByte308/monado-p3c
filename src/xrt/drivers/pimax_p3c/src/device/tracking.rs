@@ -8,6 +8,7 @@ use pimax_protocol::status::hmd::HmdStatus;
 use arraydeque::{ArrayDeque, Wrapping};
 use pimax_protocol::status::controller::ControllerStatus;
 use std::f32::consts::FRAC_1_SQRT_2;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
 use monado_sys::{math_pose_covariance_transform_parent, math_pose_transform, xrt_pose, xrt_pose_covariance, xrt_quat, xrt_space_relation, xrt_space_relation_flags, xrt_vec3};
 
@@ -29,6 +30,8 @@ pub struct Tracking {
     pub clock: Mutex<SkewTracker>,
     /// Must be set before the camera thread starts.
     pub slam: OnceLock<Slam>,
+    /// Basalt blocks if its internal IMU queue becomes full, wait for camera start before pushing.
+    pub slam_frames_started: AtomicBool,
     /// Must be set after `slam` and before the camera thread starts.
     pub constellation: OnceLock<Constellation>,
     pub camera_settings: CameraSettings,
@@ -44,6 +47,7 @@ impl Tracking {
             display_in_imu,
             clock: Mutex::new(SkewTracker::new(2048)),
             slam: OnceLock::new(),
+            slam_frames_started: AtomicBool::new(false),
             constellation: OnceLock::new(),
             camera_settings: CameraSettings::default(),
             hmd_status: Mutex::new(None),

@@ -12,6 +12,7 @@ use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use monado_sys::{xrt_frame, xrt_frame_context, xrt_frame_sink, xrt_fs, xrt_fs_capture_type, xrt_fs_stream_start, xrt_fs_stream_stop, xrt_prober, xrt_prober_device, xrt_prober_list_video_devices, xrt_prober_open_video_device, xrt_result};
 
 /// About twice a second: how often the USB thread forwards settings, so the previous change
@@ -144,6 +145,10 @@ impl CameraSource {
         self.visual_exposure.update(&self.tracking, header, &band.cams(0, self.visual_sinks.len()));
         trace!("pushing frame to SLAM tracker");
         push_cams(band, &self.visual_sinks);
+        if !self.visual_sinks.is_empty() && !self.tracking.slam_frames_started.load(Ordering::Relaxed) {
+            info!("first slam frame received");
+            self.tracking.slam_frames_started.store(true, Ordering::Release);
+        }
     }
 }
 
