@@ -91,6 +91,7 @@ pub fn bring_up(interfaces: Interfaces, serial: &str) -> BringUp {
             0
         }
     };
+    extras::apply_ipd(&cmd);
     if let Err(e) = extras::activate_eye_tracker(&cmd) {
         warn!("eye tracking enable failed {e}")
     }

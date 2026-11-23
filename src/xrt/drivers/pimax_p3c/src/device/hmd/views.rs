@@ -5,6 +5,20 @@ use crate::device::hmd::distortion::{
 };
 use crate::device::session::refresh_hz;
 
+/// `PIMAX_IPD_OFFSET_MM` (-5..5): added to the rendered eye distance only (world scale), as a
+/// software IPD offset. The lenses are moved with `PIMAX_IPD_MM` instead.
+fn render_ipd_offset_m() -> f32 {
+    static OFF: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| {
+        let mm = std::env::var("PIMAX_IPD_OFFSET_MM").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        let mm = mm.clamp(-5.0, 5.0);
+        if mm != 0.0 {
+            info!("render IPD offset {mm} mm");
+        }
+        mm / 1000.0
+    })
+}
+
 pub unsafe fn setup_views(me: &mut PimaxHmd) {
     let PimaxDeviceConfigDisplay {
         native_width,
@@ -66,11 +80,10 @@ pub unsafe extern "C" fn pimax_get_view_poses(
     out_poses: *mut xrt_pose,
 ) -> xrt_result_t {
     let me = unsafe { &*(xdev as *mut PimaxHmd) };
-    let Some(ipd) = me.tracking.ipd_meters() else {
-        return xrt_result::XRT_ERROR_DEVICE_CREATION_FAILED;
-    };
+    // Lens IPD as reported by the headset (follows the lens motors); 63 mm until the first status report.
+    let ipd = me.tracking.ipd_meters().unwrap_or(0.063);
     let eye_relation = xrt_vec3 {
-        x: ipd,
+        x: ipd + render_ipd_offset_m(),
         ..unsafe { *default_eye_relation }
     };
     let quad = view_type == xrt_view_type::XRT_VIEW_TYPE_QUAD && view_count == 4;
