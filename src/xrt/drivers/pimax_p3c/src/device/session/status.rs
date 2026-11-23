@@ -64,25 +64,28 @@ pub(super) trait OnReport: Sized {
 
 impl OnReport for HmdStatus {
     fn on_status(self, tracking: &Tracking) {
-        let sample = self.imu[0];
-        let device_ns = sample.timestamp_us as i64 * 1000;
+        let device_ns = self.imu[0].timestamp_us as i64 * 1000;
         let host_ns = tracking.clock.lock().unwrap().observe(device_ns, now_ns());
+        trace!("received HMD status: {device_ns} => {host_ns}");
 
-        let accel_m_s2 =
-            to_headset_frame_vec(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2).into());
-        let gyro_rad_s = to_headset_frame_vec(sample.gyro.map(|dps| dps.to_radians()).into());
-
-        trace!("received HMD status: {device_ns}");
         if tracking.slam_frames_started.load(Ordering::Relaxed)
             && let Some(slam) = tracking.slam.get()
         {
-            slam.push_imu(create_xrt_imu_sample(
-                host_ns,
-                accel_m_s2.into(),
-                gyro_rad_s.into(),
-            ));
+            for sample in self.imu {
+                let timestamp_ns = host_ns + (sample.timestamp_us as i64 * 100) - device_ns;
+
+                let accel_m_s2 =
+                    to_headset_frame_vec(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2).into());
+                let gyro_rad_s = to_headset_frame_vec(sample.gyro.map(|dps| dps.to_radians()).into());
+
+                slam.push_imu(create_xrt_imu_sample(
+                    timestamp_ns,
+                    accel_m_s2.into(),
+                    gyro_rad_s.into(),
+                ));
+            }
+            trace!("status pushed to SLAM");
         }
-        trace!("status pushed to SLAM (if available)");
 
         *tracking.hmd_status.lock().unwrap() = Some(Latest {
             status: self,

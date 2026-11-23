@@ -3,7 +3,7 @@ use monado_sys::{t_slam_calibration, xrt_pose, xrt_vec3_f64, XRT_TRACKING_MAX_CA
 use monado_sys::math::{matrix_4x4_from_pose, pose_from_rotation_vector, pose_from_rt, pose_invert, pose_transform};
 use crate::device::session::camera_hz;
 
-pub const IMU_HZ: f64 = 500.0;
+pub const IMU_HZ: f64 = 1000.0;
 
 /// Basalt defaults, when missing from the headset calibration document
 const ACCEL_BIAS_STD: f64 = 0.001;
