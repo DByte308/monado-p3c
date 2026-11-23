@@ -1616,7 +1616,9 @@ t_slam_create(struct xrt_frame_context *xfctx,
 
 	xrt_frame_context_add(xfctx, &t.node);
 
-	t.euroc_recorder = euroc_recorder_create(xfctx, NULL, t.cam_count, IMU_COUNT, false);
+	// SLAM_EUROC_RECORD=<dir>: record a EuRoC dataset of everything the tracker receives, from the start.
+	const char *euroc_path = getenv("SLAM_EUROC_RECORD");
+	t.euroc_recorder = euroc_recorder_create(xfctx, euroc_path, t.cam_count, IMU_COUNT, euroc_path != NULL);
 
 	t.last_imu_ts = INT64_MIN;
 	t.last_cam_ts = vector<timepoint_ns>(t.cam_count, INT64_MIN);

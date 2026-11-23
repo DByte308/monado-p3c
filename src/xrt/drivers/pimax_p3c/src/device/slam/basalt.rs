@@ -25,6 +25,17 @@ impl ConfigFiles {
         fs::write(&vio_path, VIO_CONFIG)?;
         fs::write(&unified_path, format!("cam-calib = {calib_path:?}\nconfig-path = {vio_path:?}\n"))?;
 
+        // PIMAX_BASALT_SAVE=<dir>: keep a copy of the generated Basalt config (for replaying EuRoC recordings).
+        if let Some(save) = std::env::var_os("PIMAX_BASALT_SAVE") {
+            let save = PathBuf::from(save);
+            let _ = fs::create_dir_all(&save);
+            let _ = fs::copy(&calib_path, save.join("calibration.json"));
+            let _ = fs::copy(&vio_path, save.join("vio_config.json"));
+            let _ = fs::write(
+                save.join("basalt.toml"),
+                format!("cam-calib = {:?}\nconfig-path = {:?}\n", save.join("calibration.json"), save.join("vio_config.json")),
+            );
+        }
         files.unified = CString::new(unified_path.into_os_string().into_encoded_bytes()).map_err(io::Error::other)?;
         Ok(files)
     }
