@@ -40,7 +40,7 @@ pub(crate) fn create_devices(xp: *mut xrt_prober, interfaces: Interfaces) -> Vec
         }
     };
 
-    let headset = bringup::bring_up(interfaces, &identity.serial);
+    let headset = bringup::bring_up(interfaces, &identity);
 
     let tracking = Arc::new(Tracking::new(config.display_in_imu()));
     let usb_threads = headset.sessions.start(tracking.clone());

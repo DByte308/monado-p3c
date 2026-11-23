@@ -76,7 +76,8 @@ fn printable_or_hex(bytes: &[u8]) -> String {
 impl DeviceInfo {
     fn query(cmd: &CommandDevice) -> Self {
         let mut firmware = Vec::new();
-        for (name, device) in [("HMD", PimaxSubDevice::Hmd), ("MCU", PimaxSubDevice::MCU)] {
+        // The MCU does not answer this command.
+        for (name, device) in [("HMD", PimaxSubDevice::Hmd)] {
             match cmd.query(&CmdSoftVer { cmd_opt: device }) {
                 Ok(payload) => {
                     let text = printable_or_hex(&payload);
@@ -127,15 +128,17 @@ pub struct Sessions {
     stop: Arc<AtomicBool>,
 }
 
-pub fn bring_up(interfaces: Interfaces, serial: &str) -> BringUp {
+pub fn bring_up(interfaces: Interfaces, identity: &Identity) -> BringUp {
+    let serial = identity.serial.as_str();
     let Interfaces {
         cmd,
         mut hmd_status_stream,
         mut controller_status_stream,
         mcu_log,
         panel_log,
-        model,
+        model: _,
     } = interfaces;
+    let model = identity.model;
 
     let stop = Arc::new(AtomicBool::new(false));
     let log_thread = LogSession::spawn(mcu_log, panel_log, stop.clone());
