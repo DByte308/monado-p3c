@@ -5,10 +5,11 @@ use crate::device::session::camera_hz;
 
 pub const IMU_HZ: f64 = 500.0;
 
-/// Random-walk figures the document does not carry. Basalt's own defaults, which are loose
-/// enough to let the filter estimate the bias itself.
+/// Basalt defaults, when missing from the headset calibration document
 const ACCEL_BIAS_STD: f64 = 0.001;
 const GYRO_BIAS_STD: f64 = 0.0001;
+const ACCEL_NOISE_STD: f64 = 0.016;
+const GYRO_NOISE_STD: f64 = 0.000282;
 
 pub fn to_headset_frame_vec(v: xrt_vec3_f64) -> xrt_vec3_f64 {
     xrt_vec3_f64 { x: -v.x, y: v.y, z: -v.z }
@@ -61,6 +62,20 @@ pub fn camera_calibration(cam: &CameraCalibration) -> t_camera_calibration {
 
 fn imu_calibration(doc: &SlamCalibration) -> t_slam_imu_calibration {
     let imu = &doc.imu;
+
+    let accel_bias_std = ACCEL_BIAS_STD;
+    let gyro_bias_std = GYRO_BIAS_STD;
+    let accel_noise = if imu.noise.stationary_accel > 0. {
+        imu.noise.stationary_accel
+    } else {
+        ACCEL_NOISE_STD
+    };
+    let gyro_noise = if imu.noise.stationary_gyro > 0. {
+        imu.noise.stationary_gyro
+    } else {
+        GYRO_NOISE_STD
+    };
+
     let inertial = |bias: [f64; 3], bias_std: f64, noise: f64| t_inertial_calibration {
         transform: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         offset: [-bias[0], -bias[1], -bias[2]],
@@ -69,8 +84,8 @@ fn imu_calibration(doc: &SlamCalibration) -> t_slam_imu_calibration {
     };
     t_slam_imu_calibration {
         base: t_imu_calibration {
-            accel: inertial(imu.accel_bias, ACCEL_BIAS_STD, imu.noise.stationary_accel),
-            gyro: inertial(imu.gyro_bias, GYRO_BIAS_STD, imu.noise.stationary_gyro),
+            accel: inertial(imu.accel_bias, accel_bias_std, accel_noise),
+            gyro: inertial(imu.gyro_bias, gyro_bias_std, gyro_noise),
         },
         frequency: IMU_HZ,
     }
