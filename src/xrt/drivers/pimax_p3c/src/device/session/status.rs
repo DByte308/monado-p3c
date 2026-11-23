@@ -5,82 +5,76 @@ use crate::util::{create_xrt_imu_sample, now_ns};
 use monado_sys::MATH_GRAVITY_M_S2;
 use pimax_protocol::status::controller::ControllerStatus;
 use pimax_protocol::status::hmd::HmdStatus;
-use pimax_protocol::{ControllerStatusStream, Error, HmdStatusStream, ImuPoll};
+use pimax_protocol::{Error, ImuPoll};
+use std::marker::PhantomData;
 
 use pimax_protocol::device::PimaxSubDevice;
 use pimax_protocol::status::imu::ImuSample;
 use pimax_protocol::status::stream::StatusStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::thread::JoinHandle;
 
-const HMD_POLL_MS: i32 = 2;
-const CONTROLLER_BURST: usize = 256;
-
-pub(super) struct StatusSession {
-    hmd_status_stream: HmdStatusStream,
-    controller_status_stream: Option<ControllerStatusStream>,
-    reports: Reports,
-    stop: Arc<AtomicBool>,
-}
-
-struct Reports {
+pub(super) struct StatusSession<R: OnReport, S: StatusStream<R>> {
+    stream: S,
     tracking: Arc<Tracking>,
+    stop: Arc<AtomicBool>,
+    _report: PhantomData<R>,
 }
 
-impl StatusSession {
-    pub(super) fn new(
-        hmd_status_stream: HmdStatusStream,
-        controller_status_stream: Option<ControllerStatusStream>,
+impl<R: OnReport, S: StatusStream<R> + Send + 'static> StatusSession<R, S> {
+    pub(super) fn spawn_thread(
+        stream: S,
         tracking: Arc<Tracking>,
         stop: Arc<AtomicBool>,
-    ) -> Self {
+    ) -> JoinHandle<()> {
+        thread::spawn({
+            move || {
+                let mut status = Self::new(stream, tracking, stop);
+                if let Err(e) = status.run() {
+                    error!("status stream dropped, restart Monado to reconnect: {e}");
+                }
+            }
+        })
+    }
+
+    pub(super) fn new(stream: S, tracking: Arc<Tracking>, stop: Arc<AtomicBool>) -> Self {
         Self {
-            hmd_status_stream,
-            controller_status_stream,
-            reports: Reports { tracking },
+            stream,
+            tracking,
             stop,
+            _report: PhantomData::default(),
         }
     }
 
-    /// Blocks on the headset's stream so each report is timestamped on the host as soon as it
-    /// lands.
     pub(super) fn run(&mut self) -> Result<(), Error> {
         while !self.stop.load(Ordering::Relaxed) {
-            if let ImuPoll::Report(report) = self.hmd_status_stream.poll(HMD_POLL_MS)? {
-                self.reports.on_hmd_status(report);
-            }
-            if let Some(imu) = &self.controller_status_stream {
-                for _ in 0..CONTROLLER_BURST {
-                    match imu.poll(0)? {
-                        ImuPoll::Idle => break,
-                        ImuPoll::Unparsed => {}
-                        ImuPoll::Report(report) => self.reports.on_controller_status(report),
-                    }
-                }
+            if let ImuPoll::Report(report) = self.stream.poll(2)? {
+                report.on_status(self.tracking.as_ref());
             }
         }
         Ok(())
     }
 }
 
-impl Reports {
-    fn on_hmd_status(&mut self, status: HmdStatus) {
-        let sample = status.imu[0];
+pub(super) trait OnReport: Sized {
+    fn on_status(self, tracking: &Tracking);
+}
+
+impl OnReport for HmdStatus {
+    fn on_status(self, tracking: &Tracking) {
+        let sample = self.imu[0];
         let device_ns = sample.timestamp_us as i64 * 1000;
-        let host_ns = self
-            .tracking
-            .clock
-            .lock()
-            .unwrap()
-            .observe(device_ns, now_ns());
+        let host_ns = tracking.clock.lock().unwrap().observe(device_ns, now_ns());
 
         let accel_m_s2 =
             to_headset_frame_vec(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2).into());
         let gyro_rad_s = to_headset_frame_vec(sample.gyro.map(|dps| dps.to_radians()).into());
 
         trace!("received HMD status: {device_ns}");
-        if self.tracking.slam_frames_started.load(Ordering::Relaxed)
-            && let Some(slam) = self.tracking.slam.get()
+        if tracking.slam_frames_started.load(Ordering::Relaxed)
+            && let Some(slam) = tracking.slam.get()
         {
             slam.push_imu(create_xrt_imu_sample(
                 host_ns,
@@ -90,32 +84,34 @@ impl Reports {
         }
         trace!("status pushed to SLAM (if available)");
 
-        *self.tracking.hmd_status.lock().unwrap() = Some(Latest {
-            status,
+        *tracking.hmd_status.lock().unwrap() = Some(Latest {
+            status: self,
             timestamp_ns: host_ns,
         });
     }
+}
 
-    fn on_controller_status(&mut self, status: ControllerStatus) {
-        let hand = match status.device {
+impl OnReport for ControllerStatus {
+    fn on_status(self, tracking: &Tracking) {
+        let hand = match self.device {
             PimaxSubDevice::ControllerLeft => Hand::Left,
             PimaxSubDevice::ControllerRight => Hand::Right,
             _ => return,
         };
         let to_host = |sample: &ImuSample| {
-            self.tracking
+            tracking
                 .clock
                 .lock()
                 .unwrap()
                 .to_host(sample.timestamp_us as i64 * 1000)
         };
-        let Some(host_ns) = to_host(&status.imu[0]) else {
+        let Some(host_ns) = to_host(&self.imu[0]) else {
             return;
         };
 
-        if let Some(constellation) = self.tracking.constellation.get() {
+        if let Some(constellation) = tracking.constellation.get() {
             let mut last_ns = i64::MIN;
-            for sample in &status.imu {
+            for sample in &self.imu {
                 let Some(sample_ns) = to_host(sample) else {
                     continue;
                 };
@@ -132,10 +128,8 @@ impl Reports {
                 );
             }
         }
-        *self.tracking.controller_status[hand as usize]
-            .lock()
-            .unwrap() = Some(Latest {
-            status,
+        *tracking.controller_status[hand as usize].lock().unwrap() = Some(Latest {
+            status: self,
             timestamp_ns: host_ns,
         });
     }

@@ -140,16 +140,10 @@ impl Sessions {
             stop,
         } = self;
 
-        let status_thread = thread::spawn({
-            let (tracking, stop) = (tracking.clone(), stop.clone());
-            move || {
-                let mut status =
-                    StatusSession::new(hmd_status_stream, controller_status_stream, tracking, stop);
-                if let Err(e) = status.run() {
-                    error!("status streams dropped, restart Monado to reconnect: {e}");
-                }
-            }
-        });
+        let hmd_status_thread =
+            StatusSession::spawn_thread(hmd_status_stream, tracking.clone(), stop.clone());
+        let controller_status_thread = controller_status_stream
+            .map(|stream| StatusSession::spawn_thread(stream, tracking.clone(), stop.clone()));
 
         let mut session = CommandSession::new(cmd, required_rate, tracking, stop.clone());
         let usb_thread = thread::spawn(move || {
@@ -161,7 +155,8 @@ impl Sessions {
         UsbThreads {
             stop,
             log_thread,
-            status_thread,
+            hmd_status_thread,
+            controller_status_thread,
             usb_thread,
         }
     }
