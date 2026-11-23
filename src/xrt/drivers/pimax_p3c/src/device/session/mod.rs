@@ -3,7 +3,7 @@ mod calibration;
 mod command;
 mod extras;
 mod log;
-mod status;
+pub(crate) mod status;
 pub mod usb_thread;
 mod video;
 

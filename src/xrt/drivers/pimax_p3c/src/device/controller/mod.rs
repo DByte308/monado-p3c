@@ -114,12 +114,19 @@ unsafe extern "C" fn get_tracked_pose(
     at_ns: i64,
     out: *mut xrt_space_relation,
 ) -> xrt_result_t {
-    if name != xrt_input_name::XRT_INPUT_TOUCH_GRIP_POSE
-        && name != xrt_input_name::XRT_INPUT_TOUCH_AIM_POSE
-    {
+    // The device declares XRT_INPUT_PIMAX_*_POSE (a792ef0a9); the Touch names stay accepted for older clients.
+    if !matches!(
+        name,
+        xrt_input_name::XRT_INPUT_PIMAX_GRIP_POSE
+            | xrt_input_name::XRT_INPUT_PIMAX_AIM_POSE
+            | xrt_input_name::XRT_INPUT_TOUCH_GRIP_POSE
+            | xrt_input_name::XRT_INPUT_TOUCH_AIM_POSE
+    ) {
         return xrt_result::XRT_ERROR_INPUT_UNSUPPORTED;
     }
     let me = unsafe { &*(xdev as *const PimaxController) };
+    let diag = &crate::device::session::status::CONTROLLER_DIAG[me.hand as usize];
+    diag.pose_queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // Nothing valid until the tracker has seen the controller; apps show it hidden.
     let relation = me
         .tracking
@@ -127,6 +134,9 @@ unsafe extern "C" fn get_tracked_pose(
         .get()
         .and_then(|c| c.get_pose(me.hand, at_ns))
         .unwrap_or_default();
+    if relation.relation_flags.0 != 0 {
+        diag.pose_valid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     unsafe { *out = relation };
     xrt_result::XRT_SUCCESS
 }
