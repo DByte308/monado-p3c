@@ -37,6 +37,19 @@ impl PimaxP3CHmdDisplay {
         }
     }
 
+    /// The variant name, stable for external tools.
+    pub fn variant_name(self) -> &'static str {
+        match self {
+            Self::DreamAir => "DreamAir",
+            Self::DreamAirSE => "DreamAirSE",
+            Self::CrystalLight => "CrystalLight",
+            Self::CrystalSuper50PPD => "CrystalSuper50PPD",
+            Self::CrystalSuper57PPD => "CrystalSuper57PPD",
+            Self::CrystalSuperUltrawide => "CrystalSuperUltrawide",
+            Self::CrystalSuperOLED => "CrystalSuperOLED",
+        }
+    }
+
     pub fn config_file(self) -> &'static str {
         match self {
             Self::DreamAir => "Pimax K11.json",

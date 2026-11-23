@@ -1,3 +1,4 @@
+use super::status_file::StatusFile;
 use crate::device::tracking::Tracking;
 use pimax_protocol::Error;
 use pimax_protocol::cmd::pc_heartbeat::CmdPcHeartbeat;
@@ -20,6 +21,7 @@ pub(super) struct CommandSession {
     required_rate: u8,
     last_beat: Instant,
     pub(super) camera_settings_checked: Instant,
+    status_file: Option<StatusFile>,
     stop: Arc<AtomicBool>,
 }
 
@@ -28,6 +30,7 @@ impl CommandSession {
         cmd: CommandDevice,
         required_rate: u8,
         tracking: Arc<Tracking>,
+        status_file: Option<StatusFile>,
         stop: Arc<AtomicBool>,
     ) -> Self {
         Self {
@@ -36,6 +39,7 @@ impl CommandSession {
             required_rate,
             last_beat: Instant::now(),
             camera_settings_checked: Instant::now(),
+            status_file,
             stop,
         }
     }
@@ -68,6 +72,9 @@ impl CommandSession {
     pub(super) fn run(&mut self) -> Result<(), Error> {
         while !self.stopping() {
             self.apply_camera_settings()?;
+            if let Some(f) = self.status_file.as_mut() {
+                f.tick(&self.tracking);
+            }
             if let Some(haptic_frame) = self.tracking.pop_haptic_frame() {
                 let device = match haptic_frame.hand {
                     Hand::Left => PimaxSubDevice::ControllerLeft,

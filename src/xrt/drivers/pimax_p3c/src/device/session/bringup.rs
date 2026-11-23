@@ -1,5 +1,6 @@
 use super::command::CommandSession;
 use super::log::LogSession;
+use super::status_file::StatusFile;
 use super::status::StatusSession;
 use super::usb_thread::UsbThreads;
 use super::{Interfaces, calibration, extras, refresh_hz, video};
@@ -119,6 +120,7 @@ pub struct BringUp {
 pub struct Sessions {
     cmd: CommandDevice,
     required_rate: u8,
+    status_file: Option<StatusFile>,
     hmd_status_stream: HmdStatusStream,
     controller_status_stream: Option<ControllerStatusStream>,
     log_thread: Option<JoinHandle<()>>,
@@ -171,6 +173,7 @@ pub fn bring_up(interfaces: Interfaces, serial: &str) -> BringUp {
         sessions: Sessions {
             cmd,
             required_rate,
+            status_file: StatusFile::new(model.variant_name(), serial, device_info, rate_hz),
             hmd_status_stream,
             controller_status_stream,
             log_thread,
@@ -193,6 +196,7 @@ impl Sessions {
         let Self {
             cmd,
             required_rate,
+            status_file,
             hmd_status_stream,
             controller_status_stream,
             log_thread,
@@ -204,7 +208,7 @@ impl Sessions {
         let controller_status_thread = controller_status_stream
             .map(|stream| StatusSession::spawn_thread(stream, tracking.clone(), stop.clone()));
 
-        let mut session = CommandSession::new(cmd, required_rate, tracking, stop.clone());
+        let mut session = CommandSession::new(cmd, required_rate, tracking, status_file, stop.clone());
         let usb_thread = thread::spawn(move || {
             if let Err(e) = session.run() {
                 error!("device dropped, restart Monado to reconnect: {e}");
