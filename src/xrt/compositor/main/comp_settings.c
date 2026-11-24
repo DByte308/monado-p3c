@@ -8,7 +8,11 @@
  * @ingroup comp_main
  */
 
+#include "xrt/xrt_config_build.h"
 #include "util/u_debug.h"
+#include "util/u_logging.h"
+
+#include <stdlib.h>
 #include "comp_settings.h"
 
 #ifdef XRT_OS_ANDROID
@@ -103,6 +107,15 @@ comp_settings_init(struct comp_settings *s, struct xrt_device *xdev)
 	}
 
 	s->use_compute = debug_get_bool_option_compute();
+
+#ifdef XRT_FEATURE_WINDOW_PEEK
+	// The peek window only works with the graphics path: asking for it picks that path for this session.
+	const char *peek = getenv("XRT_WINDOW_PEEK");
+	if (s->use_compute && peek != NULL) {
+		U_LOG_W("XRT_WINDOW_PEEK is set: using the graphics compositor path instead of compute");
+		s->use_compute = false;
+	}
+#endif
 
 	if (s->use_compute) {
 		// Tested working with a PSVR2 and a patched Mesa. Native format of the PSVR2. 10-bit formats should be
