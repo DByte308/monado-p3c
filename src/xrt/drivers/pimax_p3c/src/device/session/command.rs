@@ -22,6 +22,7 @@ pub(super) struct CommandSession {
     last_beat: Instant,
     pub(super) camera_settings_checked: Instant,
     status_file: Option<StatusFile>,
+    controls: super::controls::Controls,
     stop: Arc<AtomicBool>,
 }
 
@@ -40,6 +41,7 @@ impl CommandSession {
             last_beat: Instant::now(),
             camera_settings_checked: Instant::now(),
             status_file,
+            controls: super::controls::Controls::new(),
             stop,
         }
     }
@@ -72,6 +74,7 @@ impl CommandSession {
     pub(super) fn run(&mut self) -> Result<(), Error> {
         while !self.stopping() {
             self.apply_camera_settings()?;
+            self.controls.apply(&self.cmd)?;
             if let Some(f) = self.status_file.as_mut() {
                 f.tick(&self.tracking);
             }

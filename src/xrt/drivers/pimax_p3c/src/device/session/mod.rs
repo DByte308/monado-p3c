@@ -1,6 +1,7 @@
 pub mod bringup;
 mod calibration;
 mod command;
+mod controls;
 mod edid;
 mod extras;
 mod log;
@@ -8,6 +9,7 @@ mod status_file;
 pub(crate) mod status;
 pub mod usb_thread;
 mod video;
+pub(crate) mod volume_keys;
 
 use crate::device::hmd::PimaxP3CHmdDisplay;
 use crate::util::option_num;

@@ -232,6 +232,7 @@ impl OnReport for HmdStatus {
             trace!("status pushed to SLAM");
         }
 
+        super::volume_keys::on_keys(self.buttons.volume_up(), self.buttons.volume_down());
         *tracking.hmd_status.lock().unwrap() = Some(Latest {
             status: self,
             timestamp_ns: host_ns,
