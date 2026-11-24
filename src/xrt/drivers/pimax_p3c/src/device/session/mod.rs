@@ -33,7 +33,8 @@ fn default_refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
 }
 /// The refresh rate sent to the headset. A requested rate (PIMAX_REFRESH_HZ) is only used if the headset's own
 /// display lists it in its EDID: the rate goes to the headset unchecked, and a rate the panel cannot drive must
-/// never reach it. Without a readable headset EDID only the model default is used. Resolved once per process.
+/// never reach it. Without a readable headset EDID only the model default is used. Resolved once per process,
+/// first right before the rate is sent (after the headset's video work mode is set, when its display is up).
 pub fn refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
     static RATE: OnceLock<u8> = OnceLock::new();
     *RATE.get_or_init(|| {
@@ -48,25 +49,27 @@ pub fn refresh_hz(model: PimaxP3CHmdDisplay) -> u8 {
             sleep(Duration::from_millis(300));
             rates = edid::headset_rates();
         }
-        match (&rates, requested) {
-            (Some(r), _) => info!("headset display modes: {r:?} Hz"),
-            (None, _) => warn!("no headset EDID found; refresh rate stays at the model default {default} Hz"),
+        match &rates {
+            Some(r) => info!("headset display modes: {r:?} Hz"),
+            None => warn!("no headset EDID found; refresh rate stays at the model default {default} Hz"),
         }
-        let supported = |hz: i64| rates.as_ref().is_some_and(|r| u32::try_from(hz).is_ok_and(|hz| r.contains(&hz)));
+        let Some(rates) = rates else { return default };
+        let listed = |hz: i64| u32::try_from(hz).is_ok_and(|hz| rates.contains(&hz));
         if requested > 0 && i64::from(default) != requested {
-            if supported(requested) {
-                return requested as u8;
+            if let (true, Ok(hz)) = (listed(requested), u8::try_from(requested)) {
+                return hz;
             }
-            warn!("{REFRESH_HZ_ENV}={requested} is not offered by this headset; using {default} Hz instead");
+            warn!("{REFRESH_HZ_ENV}={requested} is not offered by this headset; using the default instead");
         }
-        if rates.is_some() && !supported(default.into()) {
-            // The model default is not in the EDID either: pick the highest listed rate at or below it.
-            if let Some(&hz) = rates.as_ref().and_then(|r| r.range(..=u32::from(default)).next_back()) {
-                warn!("the model default {default} Hz is not offered by this headset; using {hz} Hz");
-                return hz as u8;
-            }
+        if listed(default.into()) {
+            return default;
         }
-        default
+        // The model default is not listed either: the highest listed rate below it, else the lowest listed one.
+        // (edid_rates only returns 24..=255 Hz, so the conversion cannot fail.)
+        let hz = rates.range(..=u32::from(default)).next_back().or_else(|| rates.first()).copied();
+        let hz = hz.and_then(|hz| u8::try_from(hz).ok()).unwrap_or(default);
+        warn!("the model default {default} Hz is not offered by this headset; using {hz} Hz");
+        hz
     })
 }
 

@@ -146,9 +146,8 @@ pub fn bring_up(interfaces: Interfaces, identity: &Identity) -> BringUp {
     let calibration = calibration::load(&cmd, serial);
     let device_info = DeviceInfo::query(&cmd);
 
-    let rate_hz = refresh_hz(model);
-    let required_rate = match video::start_video(&cmd, rate_hz) {
-        Ok(()) => rate_hz,
+    let required_rate = match video::start_video(&cmd, model) {
+        Ok(rate_hz) => rate_hz,
         Err(e) => {
             error!("video bring-up failed: {e}");
             0
@@ -176,7 +175,7 @@ pub fn bring_up(interfaces: Interfaces, identity: &Identity) -> BringUp {
         sessions: Sessions {
             cmd,
             required_rate,
-            status_file: StatusFile::new(model.variant_name(), serial, device_info, rate_hz),
+            status_file: StatusFile::new(model.variant_name(), serial, device_info, refresh_hz(model)),
             hmd_status_stream,
             controller_status_stream,
             log_thread,
