@@ -4,7 +4,7 @@
 use super::bringup::DeviceInfo;
 use crate::device::constellation::Hand;
 use crate::device::tracking::Tracking;
-use crate::util::{now_ns, option_bool, option_str};
+use crate::util::{now_ns, option_bool};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

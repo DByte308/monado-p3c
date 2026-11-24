@@ -368,7 +368,7 @@ fn item(p: &[u8], pos: usize) -> Option<(Val, usize)> {
 // ---------------------------------------------------------------------------------------------------------------
 
 use crate::device::tracking::Tracking;
-use crate::util::{option_str, set_str};
+use crate::util::set_str;
 use monado_sys::math::{XRT_POSE_IDENTITY, XRT_VEC3_ZERO, pose_transform};
 use monado_sys::*;
 
@@ -436,22 +436,29 @@ unsafe extern "C" fn eye_get_tracked_pose(
 /// `PIMAX_EYE_CALIB="ay,by,cy,ap,bp,cp"`: affine map in degrees from the measured gaze angles to the true ones,
 /// `yaw = ay*m_yaw + by*m_pitch + cy`, `pitch = ap*m_yaw + bp*m_pitch + cp` (yaw + right, pitch + up, head frame).
 /// Fitted by `tools/xrgaze/xrcalib` + `tools/xrgaze/fit_calib.py`. Unset or malformed: no correction.
+/// Live option (see `crate::live`): re-parsed when Envision changes it.
 pub fn calib_coeffs() -> Option<[f32; 6]> {
-    static C: std::sync::OnceLock<Option<[f32; 6]>> = std::sync::OnceLock::new();
-    *C.get_or_init(|| {
-        let s = option_str("PIMAX_EYE_CALIB")?;
+    static C: std::sync::Mutex<Option<(u64, Option<[f32; 6]>)>> = std::sync::Mutex::new(None);
+    let generation = crate::live::generation();
+    let mut cache = C.lock().unwrap();
+    if let Some((g, c)) = *cache {
+        if g == generation {
+            return c;
+        }
+    }
+    let parsed = crate::live::get_str("PIMAX_EYE_CALIB").and_then(|s| {
         let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         match <[f32; 6]>::try_from(v) {
-            Ok(c) => {
-                info!("eye calibration: {c:?}");
-                Some(c)
-            }
+            Ok(c) => Some(c),
             Err(_) => {
                 warn!("PIMAX_EYE_CALIB={s}: need 6 comma-separated numbers; no correction");
                 None
             }
         }
-    })
+    });
+    info!("eye calibration: {parsed:?}");
+    *cache = Some((generation, parsed));
+    parsed
 }
 
 fn calibrate(d: [f32; 3]) -> [f32; 3] {
@@ -464,7 +471,7 @@ fn calibrate(d: [f32; 3]) -> [f32; 3] {
 }
 
 pub fn gaze_pose(g: &Gaze) -> xrt_pose {
-    let flip = option_str("PIMAX_EYE_FLIP").unwrap_or_default();
+    let flip = crate::live::get_str("PIMAX_EYE_FLIP").unwrap_or_default();
     let sx = if flip.contains('x') { -1.0 } else { 1.0 };
     let sy = if flip.contains('y') { -1.0 } else { 1.0 };
     let d = calibrate([g.dir[0] * sx, g.dir[1] * sy, -g.dir[2]]);

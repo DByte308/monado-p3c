@@ -102,6 +102,7 @@ fn create_devices(
     devices: &[*mut xrt_prober_device],
     cap: usize,
 ) -> Vec<*mut xrt_device> {
+    crate::live::init();
     let Some((main_mcu, device_type, model)) = find_main_mcu(devices) else {
         return Vec::new();
     };

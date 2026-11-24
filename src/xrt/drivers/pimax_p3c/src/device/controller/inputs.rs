@@ -20,16 +20,23 @@ pub const COUNT: usize = 14;
 
 const DEADZONE_ENV: &str = "PIMAX_STICK_DEADZONE";
 
-/// Percent, 0..=50; read once.
+/// Percent, 0..=50; live option (see `crate::live`).
 fn deadzone() -> f32 {
-    static DEADZONE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *DEADZONE.get_or_init(|| {
-        let pct = crate::util::option_num(DEADZONE_ENV, 0);
-        if !(0..=50).contains(&pct) {
-            warn!("{DEADZONE_ENV}={pct}: need 0..50 percent; clamping");
+    static DEADZONE: std::sync::Mutex<Option<(u64, f32)>> = std::sync::Mutex::new(None);
+    let generation = crate::live::generation();
+    let mut cache = DEADZONE.lock().unwrap();
+    if let Some((g, d)) = *cache {
+        if g == generation {
+            return d;
         }
-        pct.clamp(0, 50) as f32 / 100.0
-    })
+    }
+    let pct = crate::live::get_num(DEADZONE_ENV, 0);
+    if !(0..=50).contains(&pct) {
+        warn!("{DEADZONE_ENV}={pct}: need 0..50 percent; clamping");
+    }
+    let d = pct.clamp(0, 50) as f32 / 100.0;
+    *cache = Some((generation, d));
+    d
 }
 
 /// Radial deadzone: zero inside `deadzone` (fraction of full deflection), rescaled so the magnitude runs 0..1

@@ -6,17 +6,10 @@ use crate::device::hmd::distortion::{
 use crate::device::session::refresh_hz;
 
 /// `PIMAX_IPD_OFFSET_MM` (-5..5): added to the rendered eye distance only (world scale), as a
-/// software IPD offset. The lenses are moved with `PIMAX_IPD_MM` instead.
+/// software IPD offset. The lenses are moved with `PIMAX_IPD_MM` instead. Live option (see `crate::live`).
 fn render_ipd_offset_m() -> f32 {
-    static OFF: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *OFF.get_or_init(|| {
-        let mm = std::env::var("PIMAX_IPD_OFFSET_MM").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-        let mm = mm.clamp(-5.0, 5.0);
-        if mm != 0.0 {
-            info!("render IPD offset {mm} mm");
-        }
-        mm / 1000.0
-    })
+    let mm = crate::live::get_str("PIMAX_IPD_OFFSET_MM").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
+    mm.clamp(-5.0, 5.0) / 1000.0
 }
 
 /// `PIMAX_FOV_PERCENT` (50..100, default 100): selectable FOV levels. Scales the view tangents, so the image
@@ -146,8 +139,8 @@ pub unsafe extern "C" fn pimax_get_view_poses(
     for (i, pose) in poses.iter_mut().enumerate().take(2) {
         // Rotation about +y: positive turns the left eye's forward vector (-z) towards -x.
         let outwards = if i == 0 { 1. } else { -1. };
-        // PIMAX_CANT_SCALE (percent, default 100) scales the outward view rotation: 0 = no cant, -100 = reversed.
-        let cant = crate::util::option_num("PIMAX_CANT_SCALE", 100) as f32 / 100.;
+        // PIMAX_CANT_SCALE (percent, default 100, live) scales the outward view rotation: 0 = no cant, -100 = reversed.
+        let cant = crate::live::get_num("PIMAX_CANT_SCALE", 100) as f32 / 100.;
         let (sin, cos) = (me.config.render.eyes[0]
             .fov_fix_degree
             .to_radians()

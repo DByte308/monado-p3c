@@ -11,6 +11,7 @@ pub mod config;
 pub mod xrt;
 mod builder;
 mod util;
+mod live;
 
 #[cfg(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE)]
 mod lighthouse;
