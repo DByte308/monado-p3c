@@ -93,6 +93,8 @@
 #define WINDOW_TITLE "Monado"
 
 DEBUG_GET_ONCE_BOOL_OPTION(disable_deferred, "XRT_COMPOSITOR_DISABLE_DEFERRED", false)
+DEBUG_GET_ONCE_NUM_OPTION(foveation_context_percent, "XRT_FOVEATION_CONTEXT_PERCENT", 100)
+DEBUG_GET_ONCE_NUM_OPTION(foveation_inset_density_percent, "XRT_FOVEATION_INSET_DENSITY_PERCENT", 100)
 
 
 /*
@@ -1222,10 +1224,52 @@ comp_main_create_system_compositor(struct xrt_device *xdev,
 	// @note If timewarp is disabled this is not supported.
 	sys_info->supports_fov_mutable = true;
 
+	/*
+	 * A device may hand out a narrower view FOV than its distortion FOV (e.g. a
+	 * reduced FOV level). Apps then get the same pixel density over the smaller
+	 * FOV; the compositor's own scratch images keep the full display size, since
+	 * they are rendered over the full distortion FOV.
+	 */
+	double fov_ratio_w[XRT_MAX_VIEWS];
+	double fov_ratio_h[XRT_MAX_VIEWS];
+	for (uint32_t i = 0; i < view_count; ++i) {
+		fov_ratio_w[i] = fov_ratio_h[i] = 1.0;
+	}
+	{
+		struct xrt_vec3 eye_relation = {0.063f, 0.0f, 0.0f};
+		struct xrt_space_relation head_relation = XRT_SPACE_RELATION_ZERO;
+		struct xrt_fov fovs[XRT_MAX_VIEWS] = {0};
+		struct xrt_pose poses[XRT_MAX_VIEWS] = {0};
+		xrt_result_t fxret = xrt_device_get_view_poses(xdev, &eye_relation, os_monotonic_get_ns(), view_type,
+		                                               view_count, &head_relation, fovs, poses);
+		for (uint32_t i = 0; fxret == XRT_SUCCESS && i < view_count; ++i) {
+			const struct xrt_fov *d = &xdev->hmd->distortion.fov[i];
+			const struct xrt_fov *v = &fovs[i];
+			double dw = tan(d->angle_right) - tan(d->angle_left);
+			double dh = tan(d->angle_up) - tan(d->angle_down);
+			double vw = tan(v->angle_right) - tan(v->angle_left);
+			double vh = tan(v->angle_up) - tan(v->angle_down);
+			if (dw > 0.0 && vw > 0.0 && vw < dw) {
+				fov_ratio_w[i] = vw / dw;
+			}
+			if (dh > 0.0 && vh > 0.0 && vh < dh) {
+				fov_ratio_h[i] = vh / dh;
+			}
+		}
+		if (fov_ratio_w[0] < 1.0 || fov_ratio_h[0] < 1.0) {
+			COMP_INFO(c, "View FOV narrower than the distortion FOV: recommended size scaled by %.2f x %.2f",
+			          fov_ratio_w[0], fov_ratio_h[0]);
+		}
+	}
+
+	sys_info->quad_context_percent = (uint32_t)CLAMP(debug_get_num_option_foveation_context_percent(), 25, 100);
+	sys_info->quad_inset_density_percent =
+	    (uint32_t)CLAMP(debug_get_num_option_foveation_inset_density_percent(), 25, 200);
+
 	// clang-format off
 	for (uint32_t i = 0; i < view_count; ++i) {
-		uint32_t w = (uint32_t)(xdev->hmd->views[i].display.w_pixels * scale);
-		uint32_t h = (uint32_t)(xdev->hmd->views[i].display.h_pixels * scale);
+		uint32_t w = ((uint32_t)(xdev->hmd->views[i].display.w_pixels * scale * fov_ratio_w[i])) & ~1u;
+		uint32_t h = ((uint32_t)(xdev->hmd->views[i].display.h_pixels * scale * fov_ratio_h[i])) & ~1u;
 		uint32_t w_2 = xdev->hmd->views[i].display.w_pixels * 2;
 		uint32_t h_2 = xdev->hmd->views[i].display.h_pixels * 2;
 

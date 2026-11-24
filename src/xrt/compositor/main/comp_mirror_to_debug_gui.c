@@ -12,6 +12,7 @@
 #include "xrt/xrt_results.h"
 #include "math/m_mathinclude.h"
 #include "main/comp_mirror_to_debug_gui.h"
+#include "util/u_logging.h"
 
 #include "cache/render_compute_pipeline_cache.h"
 #include "cache/render_shader_specialization_helpers.h"
@@ -43,7 +44,18 @@ mirror_dump_dir(void)
 			dir = NULL;
 		}
 		if (dir != NULL) {
-			mkdir(dir, 0755);
+			// mkdir -p: the parent folders may not exist yet.
+			char tmp[1024];
+			snprintf(tmp, sizeof(tmp), "%s", dir);
+			for (char *p = tmp + 1; *p != '\0'; p++) {
+				if (*p == '/') {
+					*p = '\0';
+					mkdir(tmp, 0755);
+					*p = '/';
+				}
+			}
+			mkdir(tmp, 0755);
+			U_LOG_W("XRT_MIRROR_DUMP: writing the left-eye view to %s (slows the compositor)", dir);
 		}
 	}
 	return dir;
@@ -66,7 +78,11 @@ mirror_dump_frame(struct xrt_frame *frame)
 	for (uint32_t y = 0; y < frame->height; y++) {
 		memcpy(packed + y * row, frame->data + y * frame->stride, row);
 	}
-	stbi_write_jpg(path, (int)frame->width, (int)frame->height, 4, packed, 70);
+	static bool warned = false;
+	if (stbi_write_jpg(path, (int)frame->width, (int)frame->height, 4, packed, 70) == 0 && !warned) {
+		warned = true;
+		U_LOG_E("XRT_MIRROR_DUMP: could not write %s", path);
+	}
 	free(packed);
 }
 

@@ -1,6 +1,6 @@
 pub mod distortion;
 mod startup;
-mod views;
+pub(crate) mod views;
 
 use crate::device::camera::Cameras;
 use crate::device::hmd::distortion::PimaxDeviceConfig;

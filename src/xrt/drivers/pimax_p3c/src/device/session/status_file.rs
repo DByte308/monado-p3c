@@ -87,6 +87,7 @@ impl StatusFile {
                 "calibrated": option_str("PIMAX_EYE_CALIB").is_some(),
             },
             "foveation": option_bool("PIMAX_FOVEATION", true),
+            "fov_percent": (crate::device::hmd::views::fov_scale() * 100.0).round(),
             "controllers": {
                 "left": controller(Hand::Left),
                 "right": controller(Hand::Right),

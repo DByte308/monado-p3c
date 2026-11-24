@@ -2325,6 +2325,15 @@ struct xrt_system_compositor_info
 	 * devices.
 	 */
 	bool supports_emulated_quad_views_with_inset;
+
+	/*!
+	 * Quad view sizing, read by the service (XRT_FOVEATION_CONTEXT_PERCENT /
+	 * XRT_FOVEATION_INSET_DENSITY_PERCENT) so apps don't need the env vars:
+	 * context views as a percentage of the stereo size, inset views as a
+	 * percentage of the stereo pixel density. 0 means 100.
+	 */
+	uint32_t quad_context_percent;
+	uint32_t quad_inset_density_percent;
 };
 
 /*!
