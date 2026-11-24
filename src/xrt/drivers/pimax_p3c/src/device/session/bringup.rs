@@ -147,7 +147,8 @@ pub fn bring_up(interfaces: Interfaces, identity: &Identity) -> BringUp {
     let calibration = calibration::load(&cmd, serial);
     let device_info = DeviceInfo::query(&cmd);
 
-    let required_rate = match video::start_video(&cmd, model) {
+    super::set_headset_serial(serial);
+    let required_rate = match video::start_video(&cmd, model, serial) {
         Ok(rate_hz) => rate_hz,
         Err(e) => {
             error!("video bring-up failed: {e}");

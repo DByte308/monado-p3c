@@ -25,17 +25,18 @@ fn gpu_type() -> GpuType {
 }
 
 /// Starts video and returns the refresh rate sent to the headset.
-pub(super) fn start_video(cmd: &CommandDevice, model: PimaxP3CHmdDisplay) -> Result<u8, Error> {
+pub(super) fn start_video(cmd: &CommandDevice, model: PimaxP3CHmdDisplay, serial: &str) -> Result<u8, Error> {
     cmd.query(&CmdVideoCtrl::SetWorkMode(gpu_type()))?;
     match cmd.query(&CmdGetVideoCtrlInfo) {
         Ok(payload) => debug!("GetVideoCtrlInfo -> {payload:02X?}"),
         Err(e) => warn!("GetVideoCtrlInfo: {e}"),
     }
     sleep(Duration::from_secs(6));
-    // Resolved here, not earlier: the headset display (and its EDID) may only be up after the work mode is set.
     let rate_hz = super::refresh_hz(model);
     cmd.query(&CmdVideoCtrl::SetRate(rate_hz))?;
     cmd.query(&CmdVideoCtrl::Start)?;
+    // The headset display comes up about a second after this; keep its EDID for the next session's rate.
+    super::edid::store_when_up(serial.to_string(), rate_hz);
     Ok(rate_hz)
 }
 
