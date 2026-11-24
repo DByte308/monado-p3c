@@ -82,7 +82,12 @@ window_peek_run_thread(void *ptr)
 	w->hidden = false;
 	while (w->running) {
 		SDL_Event event;
-		while (SDL_PollEvent(&event)) {
+		// Sleep until an event arrives instead of spinning on a core for the whole session; the timeout keeps the
+		// loop noticing when running is cleared from outside.
+		if (!SDL_WaitEventTimeout(&event, 100)) {
+			continue;
+		}
+		do {
 			switch (event.type) {
 			case SDL_QUIT: w->running = false; break;
 			case SDL_WINDOWEVENT:
@@ -114,7 +119,7 @@ window_peek_run_thread(void *ptr)
 			if (event.type == SDL_QUIT) {
 				w->running = false;
 			}
-		}
+		} while (SDL_PollEvent(&event));
 	}
 
 	return NULL;
