@@ -315,7 +315,8 @@ public: // Methods (t_constellation_tracker.cpp)
 	bool
 	processSampleFast(CameraSample &sample);
 
-	void
+	//! Accepts the pose for the device; false if it was dropped (no blobs left, or rejected by the prior gate).
+	bool
 	pushPose(CameraSample &camera_sample,
 	         DeviceState &device_state,
 	         Device *device,
