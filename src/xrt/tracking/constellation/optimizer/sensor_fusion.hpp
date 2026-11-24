@@ -590,12 +590,17 @@ public: // Methods
 	 *                      thread as the callee's push functions.
 	 * @param id            The ID of the constellation device
 	 * @param led_model     The LED model of the device
+	 * @param imu_extrinsics_known Keep the model -> IMU rotation at its calibrated value instead of solving for it
 	 */
 	SensorFusion(ceres::Context *context,
 	             bool deterministic,
 	             t_constellation_device_id_t id,
 	             const t_constellation_tracker_led_model *led_model,
-	             double world_gravity_mag);
+	             double world_gravity_mag,
+	             bool imu_extrinsics_known);
+
+	//! See @ref t_constellation_tracker_device_params::imu_extrinsics_known.
+	const bool imu_extrinsics_known;
 
 	~SensorFusion();
 

@@ -161,11 +161,14 @@ run_room_calibration_func(void *ptr)
 		device->enabled.store(true);
 
 		if (device->id == result.device_id) {
+			// A known model -> IMU rotation stays at its seed (identity: this is the only place that sets the
+			// stored calibration); the calibration then only refines the IMU intrinsics.
 			device->sensor_fusion->setDeviceImuCalibration(sensor_fusion::DeviceImuCalibration{
 			    .accel_bias = result.imu.accel_bias,
 			    .gyro_bias = result.imu.gyro_bias,
 			    .accel_scale = result.imu.accel_scale,
-			    .Qcv_model_imu = result.imu.Qcv_model_imu,
+			    .Qcv_model_imu =
+			        device->params.imu_extrinsics_known ? (xrt_quat)XRT_QUAT_IDENTITY : result.imu.Qcv_model_imu,
 			});
 		}
 	}
@@ -1642,7 +1645,8 @@ ConstellationTracker::addDevice(t_constellation_tracker_device_params *params, t
 	    this->deterministic,                                                   //
 	    id,                                                                    //
 	    new_device->search_model->led_model,                                   //
-	    world_gravity_m_s2);                                                   //
+	    world_gravity_m_s2,                                                    //
+	    new_device->params.imu_extrinsics_known);                              //
 
 	for (auto &mosaic : this->mosaics) {
 		for (auto &camera : mosaic->cameras) {

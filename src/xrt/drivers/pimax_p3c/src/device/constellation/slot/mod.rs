@@ -44,6 +44,8 @@ impl Slot {
         let mut params = t_constellation_tracker_device_params {
             led_model: model.as_tracker_model(),
             imu_sink: ptr::null_mut(),
+            // The LED model is moved into the IMU's frame above, using the controller's calibration.
+            imu_extrinsics_known: true,
         };
         let ret = unsafe {
             t_constellation_tracker_add_device(tracker, &mut params, &mut slot.base, &mut slot.id)

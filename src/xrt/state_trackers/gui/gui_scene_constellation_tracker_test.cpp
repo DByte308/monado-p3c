@@ -153,6 +153,7 @@ public: // Methods
 			t_constellation_tracker_device_params device_params = {
 			    .led_model = device.led_model,
 			    .imu_sink = nullptr,
+			    .imu_extrinsics_known = false,
 			};
 
 			this->tracker->addDevice(&device_params, &stub_device);

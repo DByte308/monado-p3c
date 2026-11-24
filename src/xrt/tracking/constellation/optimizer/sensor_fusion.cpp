@@ -1782,6 +1782,9 @@ struct SensorFusionProblem
 			                              ImuExtrinsics<double>::kNumParameters,        //
 			                              &this->quaternion_manifold,                   //
 			                              {ParameterBlockRef::Kind::ImuExtrinsics, 0}); //
+			if (fusion.imu_extrinsics_known) {
+				this->problem.SetParameterBlockConstant(imu_extrinsics_block.data());
+			}
 
 			// Add one device keyframe for each state the IMU chain reaches
 			auto &device_keyframe_blocks = blocks.keyframes;
@@ -2724,13 +2727,15 @@ SensorFusion::SensorFusion(ceres::Context *context,
                            bool deterministic,
                            t_constellation_device_id_t id,
                            const t_constellation_tracker_led_model *led_model,
-                           double world_gravity_mag)
+                           double world_gravity_mag,
+                           bool imu_extrinsics_known)
     : context(context),                                    //
       log_level(debug_get_log_option_sensor_fusion_log()), //
       deterministic(deterministic),                        //
       device(id, led_model),                               //
       seed_world_gravity_mag(world_gravity_mag),           //
-      sample_queue()                                       //
+      sample_queue(),                                      //
+      imu_extrinsics_known(imu_extrinsics_known)           //
 {
 	this->problem = new SensorFusionProblem();
 
