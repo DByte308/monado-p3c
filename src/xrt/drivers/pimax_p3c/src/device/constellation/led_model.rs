@@ -2,7 +2,7 @@ use super::Hand;
 use crate::config;
 use serde::Deserialize;
 use monado_sys::{t_constellation_tracker_led, xrt_pose, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE, xrt_matrix_4x4, xrt_vec3, t_constellation_led_id_it, t_constellation_tracker_led_model, t_constellation_tracker_led_model_match_parameters};
-use monado_sys::math::pose_from_isometry;
+use monado_sys::math::{pose_from_isometry, pose_invert};
 
 #[derive(Deserialize)]
 struct LedModelFile {
@@ -20,7 +20,8 @@ struct LedFile {
 
 pub struct LedModel {
     pub leds: Vec<t_constellation_tracker_led>,
-    pub imu_to_device: xrt_pose,
+    /// Maps LED-model (device) coordinates into the controller IMU's frame.
+    pub device_to_imu: xrt_pose,
 }
 
 impl LedModel {
@@ -43,7 +44,11 @@ impl LedModel {
         }
         // The file is row-major while `xrt_matrix_4x4` is column-major.
         let column_major = std::array::from_fn(|i| file.imu_to_device[(i % 4) * 4 + i / 4]);
-        let imu_to_device = pose_from_isometry(xrt_matrix_4x4 { v: column_major });
+        // `imu_to_device` maps IMU coordinates into the LED-model frame, as its name says. The tracker needs the
+        // LEDs in the IMU frame, so its inverse is used. Measured by comparing the gyro against the rotation of
+        // optical-only solves while the controllers were waved: used directly, the IMU reached the tracker rotated
+        // by about 176 deg.
+        let device_to_imu = pose_invert(&pose_from_isometry(xrt_matrix_4x4 { v: column_major }));
         let visibility_angle = file.visibility_angle_deg.to_radians();
 
         let leds = file
@@ -78,7 +83,7 @@ impl LedModel {
             .collect();
         Ok(Self {
             leds,
-            imu_to_device,
+            device_to_imu,
         })
     }
 

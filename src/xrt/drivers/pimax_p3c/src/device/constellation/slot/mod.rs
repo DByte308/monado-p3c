@@ -40,7 +40,7 @@ impl Slot {
         mut model: LedModel,
     ) -> Option<Box<Self>> {
         model_to_imu_frame(&mut model);
-        let mut slot = Self::new(hand, tracker, model.imu_to_device);
+        let mut slot = Self::new(hand, tracker, model.device_to_imu);
         let mut params = t_constellation_tracker_device_params {
             led_model: model.as_tracker_model(),
             imu_sink: ptr::null_mut(),
@@ -72,8 +72,8 @@ impl Slot {
 
 fn model_to_imu_frame(model: &mut LedModel) {
     for led in &mut model.leds {
-        led.position = pose_transform_point(&model.imu_to_device, &led.position);
-        led.normal = quat_rotate_vec3(&model.imu_to_device.orientation, &led.normal);
+        led.position = pose_transform_point(&model.device_to_imu, &led.position);
+        led.normal = quat_rotate_vec3(&model.device_to_imu.orientation, &led.normal);
     }
 }
 
