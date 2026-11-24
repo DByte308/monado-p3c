@@ -25,6 +25,14 @@ pub enum PimaxP3CHmdDisplay {
 }
 
 impl PimaxP3CHmdDisplay {
+    /// Crystal Super series (all panel variants).
+    pub fn is_crystal_super(self) -> bool {
+        matches!(
+            self,
+            Self::CrystalSuper50PPD | Self::CrystalSuper57PPD | Self::CrystalSuperUltrawide | Self::CrystalSuperOLED
+        )
+    }
+
     pub fn display_name(self) -> &'static str {
         match self {
             Self::DreamAir => "Pimax Dream Air",

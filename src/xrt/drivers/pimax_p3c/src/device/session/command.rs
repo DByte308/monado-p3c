@@ -33,6 +33,7 @@ impl CommandSession {
         tracking: Arc<Tracking>,
         status_file: Option<StatusFile>,
         stop: Arc<AtomicBool>,
+        upscale_supported: bool,
     ) -> Self {
         Self {
             cmd,
@@ -41,7 +42,7 @@ impl CommandSession {
             last_beat: Instant::now(),
             camera_settings_checked: Instant::now(),
             status_file,
-            controls: super::controls::Controls::new(),
+            controls: super::controls::Controls::new(upscale_supported),
             stop,
         }
     }

@@ -126,6 +126,7 @@ pub struct Sessions {
     controller_status_stream: Option<ControllerStatusStream>,
     log_thread: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
+    upscale_supported: bool,
 }
 
 pub fn bring_up(interfaces: Interfaces, identity: &Identity) -> BringUp {
@@ -180,6 +181,7 @@ pub fn bring_up(interfaces: Interfaces, identity: &Identity) -> BringUp {
             controller_status_stream,
             log_thread,
             stop,
+            upscale_supported: !model.is_crystal_super(),
         },
     }
 }
@@ -203,6 +205,7 @@ impl Sessions {
             controller_status_stream,
             log_thread,
             stop,
+            upscale_supported,
         } = self;
 
         let hmd_status_thread =
@@ -210,7 +213,8 @@ impl Sessions {
         let controller_status_thread = controller_status_stream
             .map(|stream| StatusSession::spawn_thread(stream, tracking.clone(), stop.clone()));
 
-        let mut session = CommandSession::new(cmd, required_rate, tracking, status_file, stop.clone());
+        let mut session =
+            CommandSession::new(cmd, required_rate, tracking, status_file, stop.clone(), upscale_supported);
         let usb_thread = thread::spawn(move || {
             if let Err(e) = session.run() {
                 error!("device dropped, restart Monado to reconnect: {e}");

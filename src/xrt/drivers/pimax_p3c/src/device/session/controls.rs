@@ -70,11 +70,13 @@ pub(super) struct Controls {
     started_ms: u64,
     brightness: Option<u8>,
     upscale: Option<bool>,
+    /// False on models where upscaling showed no effect (Crystal Super series): the setting is ignored there.
+    upscale_supported: bool,
     restarted: bool,
 }
 
 impl Controls {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(upscale_supported: bool) -> Self {
         // The eye-tracking bring-up sequence (extras.rs) switches upscaling off unless it was skipped.
         let upscale_off_at_start = crate::util::option_bool("PIMAX_EYE_TRACKING", true)
             && crate::util::option_bool("PIMAX_EYE_BRINGUP", true);
@@ -83,6 +85,7 @@ impl Controls {
             started_ms: crate::live::process_started_ms(),
             brightness: None,
             upscale: upscale_off_at_start.then_some(false),
+            upscale_supported,
             restarted: false,
         }
     }
@@ -103,6 +106,7 @@ impl Controls {
             }
         }
         let upscale = match crate::live::get_str(UPSCALE_ENV) {
+            _ if !self.upscale_supported => None,
             Some(v) => parse_upscale(&v),
             None => Some(false),
         };
