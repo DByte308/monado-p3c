@@ -84,7 +84,9 @@ impl StatusFile {
             "ipd_mm": ipd_mm,
             "eye_tracking": {
                 "enabled": option_bool("PIMAX_EYE_TRACKING", true),
-                "calibrated": option_str("PIMAX_EYE_CALIB").is_some(),
+                "calibrated": crate::device::eye::calib_coeffs().is_some(),
+                // The correction actually applied (parsed PIMAX_EYE_CALIB); a recalibration is fitted on top of it.
+                "calib": crate::device::eye::calib_coeffs(),
             },
             "foveation": option_bool("PIMAX_FOVEATION", true),
             "fov_percent": (crate::device::hmd::views::fov_scale() * 100.0).round(),

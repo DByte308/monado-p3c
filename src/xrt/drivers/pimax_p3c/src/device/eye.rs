@@ -436,7 +436,7 @@ unsafe extern "C" fn eye_get_tracked_pose(
 /// `PIMAX_EYE_CALIB="ay,by,cy,ap,bp,cp"`: affine map in degrees from the measured gaze angles to the true ones,
 /// `yaw = ay*m_yaw + by*m_pitch + cy`, `pitch = ap*m_yaw + bp*m_pitch + cp` (yaw + right, pitch + up, head frame).
 /// Fitted by `tools/xrgaze/xrcalib` + `tools/xrgaze/fit_calib.py`. Unset or malformed: no correction.
-fn calib_coeffs() -> Option<[f32; 6]> {
+pub fn calib_coeffs() -> Option<[f32; 6]> {
     static C: std::sync::OnceLock<Option<[f32; 6]>> = std::sync::OnceLock::new();
     *C.get_or_init(|| {
         let s = option_str("PIMAX_EYE_CALIB")?;
