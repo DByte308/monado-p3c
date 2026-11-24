@@ -992,15 +992,22 @@ prior_gate_accepts(ConstellationTracker *tracker,
 	const float dot = fabsf(math_quat_dot(&Txr_world_device.orientation, &prior.orientation));
 	const float angle_deg = 2.0f * acosf(fminf(1.0f, dot)) * (float)(180.0 / M_PI);
 	const float dist_cm = m_vec3_len(Txr_world_device.position - prior.position) * 100.0f;
-	if (angle_deg <= (float)max_deg && dist_cm <= (float)debug_get_num_option_constellation_prior_gate_cm()) {
+	// Per device, so one controller's rejections can be told from the other's.
+	static std::atomic<uint64_t> checked[8], rejected[8];
+	const size_t slot = std::min<size_t>((size_t)device->id, 7);
+	checked[slot]++;
+	const bool angle_ok = angle_deg <= (float)max_deg;
+	const bool dist_ok = dist_cm <= (float)debug_get_num_option_constellation_prior_gate_cm();
+	if (angle_ok && dist_ok) {
 		return true;
 	}
 
-	static std::atomic<uint64_t> rejected{0};
-	const uint64_t n = ++rejected;
+	const uint64_t n = ++rejected[slot];
 	if (n <= 5 || (n & (n - 1)) == 0) {
-		CT_WARN(tracker, "Rejected solve #%" PRIu64 " for device %d: %.0f deg / %.0f cm from its prior", n,
-		        (int)device->id, angle_deg, dist_cm);
+		CT_WARN(tracker,
+		        "Rejected solve #%" PRIu64 " of %" PRIu64 " gated for device %d: %.0f deg / %.0f cm from its prior (%s)",
+		        n, checked[slot].load(), (int)device->id, angle_deg, dist_cm,
+		        !angle_ok && !dist_ok ? "angle and distance" : !angle_ok ? "angle" : "distance");
 	}
 	return false;
 }
