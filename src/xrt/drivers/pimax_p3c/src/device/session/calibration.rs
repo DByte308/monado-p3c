@@ -2,8 +2,8 @@ use crate::config;
 use pimax_protocol::CommandDevice;
 use pimax_protocol::calibration::{SlamCalibration, read_slam_calibration_xml};
 
-fn calibration_file(serial: &str) -> String {
-    format!("calibration/{serial}.xml")
+fn calibration_file(serial: &str) -> Option<String> {
+    config::per_headset_file("calibration", serial, "xml")
 }
 
 pub(super) fn load(cmd: &CommandDevice, serial: &str) -> Option<SlamCalibration> {
@@ -11,11 +11,12 @@ pub(super) fn load(cmd: &CommandDevice, serial: &str) -> Option<SlamCalibration>
 }
 
 fn from_file(serial: &str) -> Option<SlamCalibration> {
-    let file = config::read(calibration_file(serial)).ok()?;
+    let name = calibration_file(serial)?;
+    let file = config::read(&name).ok()?;
     match SlamCalibration::parse_xml(&file) {
         Ok(c) => Some(c),
         Err(e) => {
-            warn!("{}: {e}; reading the device instead", calibration_file(serial));
+            warn!("{name}: {e}; reading the device instead");
             None
         }
     }
@@ -28,9 +29,11 @@ fn read_from_device(cmd: &CommandDevice) -> Option<String> {
 }
 
 fn store_and_parse(serial: &str, calibration_doc: String) -> Option<SlamCalibration> {
-    if let Err(e) = config::write(calibration_file(serial), calibration_doc.as_bytes()) {
-        warn!("Failed to store the SLAM calibration: {e}");
-    };
+    if let Some(name) = calibration_file(serial) {
+        if let Err(e) = config::write(name, calibration_doc.as_bytes()) {
+            warn!("Failed to store the SLAM calibration: {e}");
+        }
+    }
 
     SlamCalibration::parse_xml(&calibration_doc)
         .inspect_err(|e| warn!("Failed to parse slam calibration document: {:?}", e))

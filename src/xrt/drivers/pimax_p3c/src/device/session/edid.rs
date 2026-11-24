@@ -107,7 +107,8 @@ pub fn edid_rates(edid: &[u8]) -> BTreeSet<u32> {
     out
 }
 
-/// EDID of the headset display as the kernel shows it, if that display is up.
+/// EDID of the headset display as the kernel shows it, if that display is up. With two headsets connected this is
+/// the first one found, which need not be the one being brought up.
 fn live_edid() -> Option<Vec<u8>> {
     fs::read_dir("/sys/class/drm").ok()?.flatten().find_map(|entry| {
         let edid = fs::read(entry.path().join("edid")).ok()?;
@@ -115,8 +116,8 @@ fn live_edid() -> Option<Vec<u8>> {
     })
 }
 
-fn stored_file(serial: &str) -> String {
-    format!("display/{serial}.edid")
+fn stored_file(serial: &str) -> Option<String> {
+    config::per_headset_file("display", serial, "edid")
 }
 
 /// Refresh rates of this headset's display: from the live EDID if the display is up, else from the copy stored in
@@ -125,7 +126,7 @@ pub fn headset_rates(serial: &str) -> Option<(BTreeSet<u32>, &'static str)> {
     if let Some(edid) = live_edid() {
         return Some((edid_rates(&edid), "its display"));
     }
-    let edid = fs::read(config::path(stored_file(serial)).ok()?).ok()?;
+    let edid = fs::read(config::path(stored_file(serial)?).ok()?).ok()?;
     if manufacturer(&edid).as_deref() != Some(HEADSET_MANUFACTURER) {
         return None;
     }
@@ -147,7 +148,7 @@ pub fn store_when_up(serial: String, sent_hz: u8) {
             if !rates.contains(&u32::from(sent_hz)) {
                 warn!("the headset display does not list the {sent_hz} Hz this session was started with");
             }
-            let file = stored_file(&serial);
+            let Some(file) = stored_file(&serial) else { return };
             let unchanged = config::path(&file).ok().and_then(|p| fs::read(p).ok()).is_some_and(|old| old == edid);
             if !unchanged {
                 if let Err(e) = config::write(&file, &edid) {
