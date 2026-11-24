@@ -141,7 +141,8 @@ fn log_controller_diag(now: i64) {
         m
     };
     let [l, r] = &CONTROLLER_DIAG;
-    info!(
+    // Diagnostics for controller tracking; once per second, so only at debug level.
+    debug!(
         "controllers 1 s: L reports {} no_clock {} imu {} pose {}/{} | R reports {} no_clock {} imu {} pose {}/{} | raw accel g L {:.3?} R {:.3?}",
         take(&l.reports), take(&l.no_clock), take(&l.imu_pushed), take(&l.pose_valid), take(&l.pose_queries),
         take(&r.reports), take(&r.no_clock), take(&r.imu_pushed), take(&r.pose_valid), take(&r.pose_queries),
