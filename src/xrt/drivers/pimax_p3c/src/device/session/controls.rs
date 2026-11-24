@@ -2,14 +2,15 @@
 //! panel brightness, display upscaling, and restarting the headset.
 //!
 //! - `PIMAX_BRIGHTNESS`  1..=100, sent whenever it changes (unset: the headset keeps its own setting)
-//! - `PIMAX_UPSCALE`     "1" on, "0" off (unset: the headset keeps its own setting)
-//! - `PIMAX_RESTART_AT`  a Unix time in milliseconds; the headset restarts once if it is newer than this session's
-//!   start, so a stored value from an earlier click never restarts it again.
+//! - `PIMAX_UPSCALE`     "1" on, "0" or unset off (the bring-up sequence switches upscaling off, so off is the state
+//!   a session starts in; going back to unset switches it off again)
+//! - `PIMAX_RESTART_AT`  a Unix time in milliseconds, read from the live file only (never from the environment or a
+//!   stored setting); the headset restarts at most once per session, and only for a request newer than the
+//!   service's start.
 
 use pimax_protocol::cmd::Command;
 use pimax_protocol::device::PimaxSubDevice;
 use pimax_protocol::{CommandDevice, Error};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const BRIGHTNESS_ENV: &str = "PIMAX_BRIGHTNESS";
 const UPSCALE_ENV: &str = "PIMAX_UPSCALE";
@@ -51,10 +52,6 @@ impl Command for Restart {
     }
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
 fn parse_brightness(v: &str) -> Option<u8> {
     let n: f64 = v.trim().parse().ok()?;
     n.is_finite().then(|| n.round().clamp(1.0, 100.0) as u8)
@@ -73,12 +70,21 @@ pub(super) struct Controls {
     started_ms: u64,
     brightness: Option<u8>,
     upscale: Option<bool>,
-    restarted: Option<u64>,
+    restarted: bool,
 }
 
 impl Controls {
     pub(super) fn new() -> Self {
-        Self { generation: None, started_ms: now_ms(), brightness: None, upscale: None, restarted: None }
+        // The eye-tracking bring-up sequence (extras.rs) switches upscaling off unless it was skipped.
+        let upscale_off_at_start = crate::util::option_bool("PIMAX_EYE_TRACKING", true)
+            && crate::util::option_bool("PIMAX_EYE_BRINGUP", true);
+        Self {
+            generation: None,
+            started_ms: crate::live::process_started_ms(),
+            brightness: None,
+            upscale: upscale_off_at_start.then_some(false),
+            restarted: false,
+        }
     }
 
     /// Sends what changed since the last call. Cheap when nothing changed.
@@ -96,16 +102,20 @@ impl Controls {
                 self.brightness = Some(b);
             }
         }
-        if let Some(on) = crate::live::get_str(UPSCALE_ENV).as_deref().and_then(parse_upscale) {
+        let upscale = match crate::live::get_str(UPSCALE_ENV) {
+            Some(v) => parse_upscale(&v),
+            None => Some(false),
+        };
+        if let Some(on) = upscale {
             if self.upscale != Some(on) {
                 info!("display upscaling {}", if on { "on" } else { "off" });
                 cmd.send(&SetUpscale(on))?;
                 self.upscale = Some(on);
             }
         }
-        if let Some(at) = crate::live::get_str(RESTART_ENV).and_then(|v| v.trim().parse::<u64>().ok()) {
-            if at > self.started_ms && self.restarted != Some(at) {
-                self.restarted = Some(at);
+        if let Some(at) = crate::live::get_live_only(RESTART_ENV).and_then(|v| v.trim().parse::<u64>().ok()) {
+            if at > self.started_ms && !self.restarted {
+                self.restarted = true;
                 warn!("restarting the headset (requested); the session ends when it disconnects");
                 cmd.send(&Restart)?;
             }

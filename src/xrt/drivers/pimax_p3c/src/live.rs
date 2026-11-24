@@ -82,6 +82,19 @@ pub fn generation() -> u64 {
     st.generation
 }
 
+/// Value of `name` from the live file only (no environment fallback): for one-shot requests that must never come
+/// from a stored setting.
+pub fn get_live_only(name: &str) -> Option<String> {
+    let mut st = STATE.lock().unwrap();
+    refresh(&mut st);
+    st.map.get(name).cloned().flatten().filter(|v| !v.is_empty())
+}
+
+/// This process's start time in Unix milliseconds.
+pub fn process_started_ms() -> u64 {
+    started().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 /// Current value of `name`: the live file if it has the key, else the environment.
 pub fn get_str(name: &str) -> Option<String> {
     let mut st = STATE.lock().unwrap();

@@ -15,6 +15,8 @@ const STEP: i32 = 5;
 /// A held key repeats after this delay, every `REPEAT_EVERY`.
 const REPEAT_AFTER: Duration = Duration::from_millis(500);
 const REPEAT_EVERY: Duration = Duration::from_millis(150);
+/// Key changes closer together than this are contact bounce and ignored.
+const DEBOUNCE: Duration = Duration::from_millis(40);
 
 struct KeyState {
     /// +1 up, -1 down, 0 none; and since when / last step.
@@ -68,14 +70,21 @@ fn change_volume(delta: i32) {
         return;
     };
     // The keys never raise past 100 % (louder stays possible with the desktop's own controls), and a volume
-    // already above 100 % is only lowered by them, never pulled down by "up".
-    let target = if delta > 0 { if cur >= 100 { cur } else { (cur + delta).min(100) } } else { (cur + delta).max(0) };
-    if target == cur {
-        return;
-    }
-    let arg = format!("{target}%");
+    // already above 100 % is only lowered by them, never pulled down by "up". Relative steps keep the channel
+    // balance; only the step that reaches 100 % is absolute.
+    let arg = if delta > 0 {
+        if cur >= 100 {
+            return;
+        }
+        if cur + delta >= 100 { "100%".to_string() } else { format!("+{delta}%") }
+    } else {
+        if cur <= 0 {
+            return;
+        }
+        format!("{delta}%")
+    };
     if pactl(&["set-sink-volume", "@DEFAULT_SINK@", &arg]).is_some() {
-        debug!("volume keys: {cur}% -> {target}%");
+        debug!("volume keys: {cur}% {arg}");
     }
 }
 
@@ -96,6 +105,9 @@ pub fn on_keys(up: bool, down: bool) {
     let mut st = STATE.lock().unwrap();
     let st = st.get_or_insert(KeyState { held: 0, since: now, last_step: now });
     if dir != st.held {
+        if now.duration_since(st.since) < DEBOUNCE {
+            return;
+        }
         st.held = dir;
         st.since = now;
         st.last_step = now;
