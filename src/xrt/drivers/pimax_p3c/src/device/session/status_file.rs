@@ -89,6 +89,8 @@ impl StatusFile {
                 "calib": crate::device::eye::calib_coeffs(),
             },
             "foveation": option_bool("PIMAX_FOVEATION", true),
+            // This driver re-reads settings.json (crate::live), so Envision can skip the restart for live options.
+            "live_settings": true,
             "fov_percent": (crate::device::hmd::views::fov_scale() * 100.0).round(),
             "controllers": {
                 "left": controller(Hand::Left),

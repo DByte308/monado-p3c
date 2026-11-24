@@ -456,7 +456,9 @@ pub fn calib_coeffs() -> Option<[f32; 6]> {
             }
         }
     });
-    info!("eye calibration: {parsed:?}");
+    if cache.is_none_or(|(_, old)| old != parsed) {
+        info!("eye calibration: {parsed:?}");
+    }
     *cache = Some((generation, parsed));
     parsed
 }

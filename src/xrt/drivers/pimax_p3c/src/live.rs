@@ -1,8 +1,9 @@
 //! Options that can change while the service runs.
 //!
 //! Envision writes `$XDG_RUNTIME_DIR/pimax-p3c/settings.json` (`{"NAME": "value" | null}`) when one of these options
-//! changes. A file older than this driver instance is ignored, so a stale file from an earlier session never
-//! overrides the environment the service was started with. A key in the file wins over the environment; `null`
+//! changes. A file older than this service process is ignored, so a stale file from an earlier session never
+//! overrides the environment the service was started with; an edit made while the service was starting up (after its
+//! environment was fixed) still counts. A key in the file wins over the environment; `null`
 //! means "unset" (driver default). Keys not in the file come from the environment.
 
 use std::collections::HashMap;
@@ -21,12 +22,23 @@ struct State {
 static STATE: LazyLock<Mutex<State>> =
     LazyLock::new(|| Mutex::new(State { last_check: None, mtime: None, map: HashMap::new(), generation: 0 }));
 
-fn started() -> SystemTime {
-    static T: OnceLock<SystemTime> = OnceLock::new();
-    *T.get_or_init(SystemTime::now)
+/// Start time of this process (from /proc: start ticks after boot vs uptime; /proc uses USER_HZ = 100).
+fn process_start() -> Option<SystemTime> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // Field 22 (starttime), counted after the ")" that ends the command name.
+    let start_ticks: f64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+    let uptime: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
+    let age = (uptime - start_ticks / 100.0).max(0.0);
+    SystemTime::now().checked_sub(Duration::from_secs_f64(age))
 }
 
-/// Call once at driver start-up: files written before this moment are ignored.
+fn started() -> SystemTime {
+    static T: OnceLock<SystemTime> = OnceLock::new();
+    // 1 s margin for the coarse tick resolution; the env of a process can't change after exec anyway.
+    *T.get_or_init(|| process_start().map(|t| t - Duration::from_secs(1)).unwrap_or_else(SystemTime::now))
+}
+
+/// Call once at driver start-up.
 pub fn init() {
     started();
 }
