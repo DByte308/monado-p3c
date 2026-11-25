@@ -667,6 +667,10 @@ public: // Methods
 	void
 	getTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation &out_relation);
 
+	//! Drops the fusion state so the next camera sample starts it again (the tracker found its prediction lost).
+	void
+	requestReset();
+
 	/*!
 	 * Appends any camera samples into @p pending, before sorting pending by timestamp order.
 	 *

@@ -2770,6 +2770,13 @@ SensorFusion::~SensorFusion()
 }
 
 void
+SensorFusion::requestReset()
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+	this->resetLocked();
+}
+
+void
 SensorFusion::addCamera(const CameraDescription &camera_description)
 {
 	std::lock_guard<os::Mutex> lock{this->lock};
