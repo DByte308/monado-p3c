@@ -8,13 +8,48 @@
 //!   stored setting); the headset restarts at most once per session, and only for a request newer than the
 //!   service's start.
 
-use pimax_protocol::cmd::Command;
+use pimax_protocol::cmd::{Command, Query};
 use pimax_protocol::device::PimaxSubDevice;
-use pimax_protocol::{CommandDevice, Error};
+use pimax_protocol::{CmdResult, CommandDevice, Error, Matcher};
 
 const BRIGHTNESS_ENV: &str = "PIMAX_BRIGHTNESS";
 const UPSCALE_ENV: &str = "PIMAX_UPSCALE";
 const RESTART_ENV: &str = "PIMAX_RESTART_AT";
+const IPD_ENV: &str = "PIMAX_IPD_MM";
+
+/// Move the motorized lenses to the given IPD in mm (58..=72).
+///
+/// Crystal Super (P3C) wire frame: `00 58 06 5C 05 01 <u16 LE in 0.01 mm>`.
+/// `pimax_protocol::cmd::set_ipd::CmdSetIpd` sends `opt = Hmd (0x00)`, which the Crystal Super
+/// MCU ignores; targeting `PimaxSubDevice::Vision (0x05)` is required.
+pub(super) struct SetIpd(pub f32);
+
+impl Command for SetIpd {
+    const ID: u8 = 0x5C;
+
+    fn cmd_opt(&self) -> PimaxSubDevice {
+        PimaxSubDevice::Vision
+    }
+
+    fn write_payload(&self, out: &mut Vec<u8>) {
+        out.reserve(3);
+        out.push(0x01);
+        let centimm = (self.0.clamp(58.0, 72.0) * 100.0).round() as u16;
+        out.extend_from_slice(&centimm.to_le_bytes());
+    }
+
+    fn matcher(&self) -> Matcher {
+        Matcher::CmdIdAndOpt
+    }
+}
+
+impl Query for SetIpd {
+    type Response = Vec<u8>;
+
+    fn decode(result: CmdResult) -> pimax_protocol::Result<Self::Response> {
+        Ok(result.payload)
+    }
+}
 
 /// Panel brightness, 1..=100.
 struct SetBrightness(u8);
@@ -65,10 +100,16 @@ fn parse_upscale(v: &str) -> Option<bool> {
     }
 }
 
+fn parse_ipd(v: &str) -> Option<f32> {
+    let mm: f32 = v.trim().parse().ok()?;
+    (mm.is_finite() && (58.0..=72.0).contains(&mm)).then_some(mm)
+}
+
 pub(super) struct Controls {
     generation: Option<u64>,
     started_ms: u64,
     brightness: Option<u8>,
+    ipd_mm: Option<f32>,
     upscale: Option<bool>,
     /// False on models where upscaling showed no effect (Crystal Super series): the setting is ignored there.
     upscale_supported: bool,
@@ -80,10 +121,13 @@ impl Controls {
         // The eye-tracking bring-up sequence (extras.rs) switches upscaling off unless it was skipped.
         let upscale_off_at_start = crate::util::option_bool("PIMAX_EYE_TRACKING", true)
             && crate::util::option_bool("PIMAX_EYE_BRINGUP", true);
+        // Startup apply_ipd() already sent the initial env value if valid; seed it so we don't re-send on tick 0.
+        let initial_ipd = std::env::var(IPD_ENV).ok().as_deref().and_then(parse_ipd);
         Self {
             generation: None,
             started_ms: crate::live::process_started_ms(),
             brightness: None,
+            ipd_mm: initial_ipd,
             upscale: upscale_off_at_start.then_some(false),
             upscale_supported,
             restarted: false,
@@ -103,6 +147,18 @@ impl Controls {
                 info!("panel brightness {b}");
                 cmd.send(&SetBrightness(b))?;
                 self.brightness = Some(b);
+            }
+        }
+        if let Some(mm) = crate::live::get_str(IPD_ENV).as_deref().and_then(parse_ipd) {
+            let changed = self.ipd_mm.is_none_or(|prev| (prev - mm).abs() >= 0.05);
+            if changed {
+                match cmd.query(&SetIpd(mm)) {
+                    Ok(ack) => {
+                        info!("set IPD {mm:.2} mm (live), ack {ack:02x?}");
+                        self.ipd_mm = Some(mm);
+                    }
+                    Err(e) => warn!("set IPD {mm:.2} mm (live) failed: {e}"),
+                }
             }
         }
         let upscale = match crate::live::get_str(UPSCALE_ENV) {
@@ -142,5 +198,12 @@ mod tests {
         assert_eq!(parse_upscale("1"), Some(true));
         assert_eq!(parse_upscale("0"), Some(false));
         assert_eq!(parse_upscale(""), None);
+        assert_eq!(parse_ipd("64.5"), Some(64.5));
+        assert_eq!(parse_ipd("57.9"), None);
+        assert_eq!(parse_ipd("72.1"), None);
+        let req = SetIpd(64.5).request();
+        assert_eq!(req.cmd_id, 0x5C);
+        assert_eq!(req.cmd_opt, 0x05);
+        assert_eq!(req.payload, vec![0x01, 0x32, 0x19]);
     }
 }
