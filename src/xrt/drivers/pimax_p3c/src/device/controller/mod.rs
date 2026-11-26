@@ -137,6 +137,7 @@ unsafe extern "C" fn get_tracked_pose(
     let mut relation = relation;
     if relation.relation_flags.0 != 0 {
         diag.pose_valid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        relation.pose = crate::device::smoothing::CTRL_FILTERS[me.hand as usize].filter_controller(at_ns, relation.pose);
         let grip = matches!(
             name,
             xrt_input_name::XRT_INPUT_PIMAX_GRIP_POSE | xrt_input_name::XRT_INPUT_TOUCH_GRIP_POSE
