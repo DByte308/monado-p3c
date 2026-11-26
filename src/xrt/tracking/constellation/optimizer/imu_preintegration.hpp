@@ -351,12 +351,10 @@ computeImuResidual(const PreintegratedImuSamples &imu_preintegration,
                    const Vector3<T> &gravity_vector,
                    Vector<T, PreintegratedImuSamples::kNumResiduals> &residual)
 {
-	Quaternion<T> Q_world_device_start;
-	start_T_world_device.getQuaternion(Q_world_device_start);
+	Quaternion<T> Q_world_device_start = start_T_world_device.rotation;
 	auto start_Q_device_world = Q_world_device_start.conjugate();
 
-	Quaternion<T> end_Q_world_device;
-	end_T_world_device.getQuaternion(end_Q_world_device);
+	Quaternion<T> end_Q_world_device = end_T_world_device.rotation;
 
 	// I'm sure we've all seen these exact formulas a million times.
 	auto end_predicted_Q_start = start_Q_device_world * end_Q_world_device;
