@@ -65,6 +65,9 @@ fn current_percent() -> Option<i32> {
 }
 
 fn change_volume(delta: i32) {
+    if delta == 0 {
+        return;
+    }
     let Some(cur) = current_percent() else {
         warn!("volume keys: pactl not available or no default output");
         return;

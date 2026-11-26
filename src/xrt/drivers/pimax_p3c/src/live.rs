@@ -32,10 +32,14 @@ fn process_start() -> Option<SystemTime> {
     SystemTime::now().checked_sub(Duration::from_secs_f64(age))
 }
 
-fn started() -> SystemTime {
+fn process_started() -> SystemTime {
     static T: OnceLock<SystemTime> = OnceLock::new();
-    // 1 s margin for the coarse tick resolution; the env of a process can't change after exec anyway.
-    *T.get_or_init(|| process_start().map(|t| t - Duration::from_secs(1)).unwrap_or_else(SystemTime::now))
+    *T.get_or_init(|| process_start().unwrap_or_else(SystemTime::now))
+}
+
+fn started() -> SystemTime {
+    // 100 ms margin for the 10 ms /proc tick resolution; small enough not to pick up a prior session's file.
+    process_started().checked_sub(Duration::from_millis(100)).unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// Call once at driver start-up.
@@ -60,11 +64,11 @@ fn refresh(st: &mut State) {
     if mtime < started() || st.mtime == Some(mtime) {
         return;
     }
-    st.mtime = Some(mtime);
     let parsed: Option<HashMap<String, Option<String>>> =
         std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok());
     match parsed {
         Some(map) => {
+            st.mtime = Some(mtime);
             if map != st.map {
                 info!("live settings: {map:?}");
                 st.map = map;
@@ -92,7 +96,7 @@ pub fn get_live_only(name: &str) -> Option<String> {
 
 /// This process's start time in Unix milliseconds.
 pub fn process_started_ms() -> u64 {
-    started().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    process_started().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// Current value of `name`: the live file if it has the key, else the environment.
