@@ -40,6 +40,8 @@ DEBUG_GET_ONCE_OPTION(constellation_tracker_data_recorder_output, "CONSTELLATION
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_deg, "CONSTELLATION_PRIOR_GATE_DEG", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_cm, "CONSTELLATION_PRIOR_GATE_CM", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_gap_ms, "CONSTELLATION_PRIOR_GATE_GAP_MS", 500)
+// Separate gravity-aligned tilt gate (deg) to reject near-planar LED ring flips tighter than yaw; 0 disables it.
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_tilt_deg, "CONSTELLATION_PRIOR_GATE_TILT_DEG", 15)
 // Covariance-scaled prior gate (multiplier on 1-sigma prior uncertainty); 0 disables scaling and uses fixed DEG/CM.
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_cov_sigma, "CONSTELLATION_PRIOR_GATE_COV_SIGMA", 4)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_min_deg, "CONSTELLATION_PRIOR_GATE_MIN_DEG", 12)
@@ -1335,6 +1337,20 @@ in_gate_steals_other_device(ConstellationTracker *tracker,
 	return false;
 }
 
+static float
+gravity_tilt_error_deg(const xrt_quat &q_a, const xrt_quat &q_b)
+{
+	xrt_quat q_a_inv, q_b_inv;
+	math_quat_invert(&q_a, &q_a_inv);
+	math_quat_invert(&q_b, &q_b_inv);
+	const xrt_vec3 world_up = {0.0f, 1.0f, 0.0f};
+	xrt_vec3 up_a, up_b;
+	math_quat_rotate_vec3(&q_a_inv, &world_up, &up_a);
+	math_quat_rotate_vec3(&q_b_inv, &world_up, &up_b);
+	const float c = std::clamp(m_vec3_dot(up_a, up_b), -1.0f, 1.0f);
+	return acosf(c) * (float)(180.0 / M_PI);
+}
+
 static bool
 prior_gate_accepts(ConstellationTracker *tracker,
                    const CameraSample &sample,
@@ -1381,16 +1397,25 @@ prior_gate_accepts(ConstellationTracker *tracker,
 
 	const float dot = fabsf(math_quat_dot(&Txr_world_device.orientation, &prior.orientation));
 	const float angle_deg = 2.0f * acosf(fminf(1.0f, dot)) * (float)(180.0 / M_PI);
+	const float tilt_deg = gravity_tilt_error_deg(Txr_world_device.orientation, prior.orientation);
 	const float dist_cm = m_vec3_len(Txr_world_device.position - prior.position) * 100.0f;
 
 	float eff_max_deg = (float)max_deg;
 	float eff_max_cm = (float)debug_get_num_option_constellation_prior_gate_cm();
+	const int64_t tilt_cfg = debug_get_num_option_constellation_prior_gate_tilt_deg();
+	float eff_tilt_deg = (float)tilt_cfg;
 	const int64_t cov_sigma = debug_get_num_option_constellation_prior_gate_cov_sigma();
 	if (cov_sigma > 0) {
 		if (device_state.prior_rot_sigma_deg > 0.0f) {
 			const float min_d = (float)debug_get_num_option_constellation_prior_gate_min_deg();
 			const float max_d = std::max(min_d, (float)debug_get_num_option_constellation_prior_gate_max_deg());
 			eff_max_deg = std::clamp((float)cov_sigma * device_state.prior_rot_sigma_deg, min_d, max_d);
+			if (tilt_cfg > 0) {
+				const float min_t = std::min((float)tilt_cfg, 10.0f);
+				const float max_t = std::max((float)tilt_cfg, std::min(30.0f, (float)tilt_cfg * 2.0f));
+				eff_tilt_deg =
+				    std::clamp((float)cov_sigma * 0.75f * device_state.prior_rot_sigma_deg, min_t, max_t);
+			}
 		}
 		if (device_state.prior_pos_sigma_cm > 0.0f) {
 			const float min_c = (float)debug_get_num_option_constellation_prior_gate_min_cm();
@@ -1404,6 +1429,7 @@ prior_gate_accepts(ConstellationTracker *tracker,
 	const size_t slot = std::min<size_t>((size_t)device->id, 7);
 	checked[slot]++;
 	const bool angle_ok = angle_deg <= eff_max_deg;
+	const bool tilt_ok = (tilt_cfg <= 0) || (tilt_deg <= eff_tilt_deg);
 	const bool dist_ok = dist_cm <= eff_max_cm;
 	/*
 	 * Rejected solves that agree with each other over several camera exposures while disagreeing with the prior mean
@@ -1426,7 +1452,7 @@ prior_gate_accepts(ConstellationTracker *tracker,
 	constexpr int64_t kSameExposureNs = 2 * U_TIME_1MS_IN_NS;
 	constexpr int64_t kMaxStepNs = 100 * U_TIME_1MS_IN_NS;
 	constexpr int64_t kMinSpanNs = 100 * U_TIME_1MS_IN_NS;
-	if (angle_ok && dist_ok) {
+	if (angle_ok && tilt_ok && dist_ok) {
 		if ((dist_cm > 3.0f || angle_deg > 8.0f) &&
 		    in_gate_steals_other_device(tracker, sample, device, Txr_world_device, dist_cm, cam_model, gap_ns)) {
 			rejected[slot]++;
@@ -1498,11 +1524,15 @@ prior_gate_accepts(ConstellationTracker *tracker,
 
 	const uint64_t n = ++rejected[slot];
 	if (n <= 5 || (n & (n - 1)) == 0) {
+		const char *reason = !dist_ok && (!angle_ok || !tilt_ok) ? "orientation and distance"
+		                     : !angle_ok                         ? "angle"
+		                     : !tilt_ok                          ? "tilt"
+		                                                         : "distance";
 		CT_WARN(tracker,
 		        "Rejected solve #%" PRIu64 " of %" PRIu64
-		        " gated for device %d: %.0f/%.0f deg, %.0f/%.0f cm from its prior (%s)",
-		        n, checked[slot].load(), (int)device->id, angle_deg, eff_max_deg, dist_cm, eff_max_cm,
-		        !angle_ok && !dist_ok ? "angle and distance" : !angle_ok ? "angle" : "distance");
+		        " gated for device %d: %.0f/%.0f deg (tilt %.0f/%.0f deg), %.0f/%.0f cm from its prior (%s)",
+		        n, checked[slot].load(), (int)device->id, angle_deg, eff_max_deg, tilt_deg, eff_tilt_deg, dist_cm,
+		        eff_max_cm, reason);
 	}
 	return false;
 }
