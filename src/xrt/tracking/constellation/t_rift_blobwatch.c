@@ -15,6 +15,7 @@
 #include "xrt/xrt_frame.h"
 #include "xrt/xrt_config_build.h"
 
+#include "util/u_debug.h"
 #include "util/u_logging.h"
 #include "util/u_misc.h"
 #include "util/u_frame.h"
@@ -30,7 +31,11 @@
 
 #include "t_rift_blobwatch.h"
 
+#include <math.h>
 #include <string.h>
+
+// Split saturated/touching 2-LED blobs whose single brightness plateau hid the saddle in split_peaks().
+DEBUG_GET_ONCE_BOOL_OPTION(constellation_blob_fill_split, "CONSTELLATION_BLOB_FILL_SPLIT", true)
 
 
 typedef uint16_t led_id_t;
@@ -514,6 +519,79 @@ split_blob_peaks(struct t_rift_blobwatch *bw, uint32_t count, const struct blob_
 }
 
 /*
+ * Splits a single-peak saturated/touching 2-LED blob along its principal axis when its aspect
+ * ratio or bounding-box fill ratio indicates two merged LEDs rather than a single circular LED.
+ * Requires both halves to contain bright saturated cores (>= 245) to avoid splitting motion-blurred
+ * single LEDs.
+ */
+static uint32_t
+split_blob_by_shape(struct t_rift_blobwatch *bw, uint32_t count, const struct blob_bounds *bounds)
+{
+	struct blob_pixel *pixels = bw->scratch.pixels;
+	const uint32_t w = (uint32_t)(bounds->right - bounds->left + 1);
+	const uint32_t h = (uint32_t)(bounds->bottom - bounds->top + 1);
+	const uint32_t long_side = MAX(w, h);
+	const uint32_t short_side = MIN(w, h);
+	const float aspect = (float)long_side / (float)short_side;
+	const float fill_ratio = (float)count / (float)(w * h);
+	const bool looks_merged = (aspect >= 1.8f && long_side >= 5) || (fill_ratio <= 0.55f && w >= 4 && h >= 4);
+	if (!looks_merged) {
+		return 1;
+	}
+
+	float sx = 0.0f, sy = 0.0f;
+	for (uint32_t i = 0; i < count; i++) {
+		sx += (float)pixels[i].x;
+		sy += (float)pixels[i].y;
+	}
+	const float cx = sx / (float)count;
+	const float cy = sy / (float)count;
+
+	float cxx = 0.0f, cxy = 0.0f, cyy = 0.0f;
+	for (uint32_t i = 0; i < count; i++) {
+		const float dx = (float)pixels[i].x - cx;
+		const float dy = (float)pixels[i].y - cy;
+		cxx += dx * dx;
+		cxy += dx * dy;
+		cyy += dy * dy;
+	}
+	const float trace = cxx + cyy;
+	const float diff = cxx - cyy;
+	const float disc = sqrtf(diff * diff + 4.0f * cxy * cxy);
+	const float l1 = 0.5f * (trace + disc);
+	const float l2 = 0.5f * (trace - disc);
+	if (l1 <= 0.0f || (l2 > 1e-4f && l1 / l2 < 2.6f)) {
+		return 1;
+	}
+
+	const float angle = 0.5f * atan2f(2.0f * cxy, diff);
+	const float ux = cosf(angle);
+	const float uy = sinf(angle);
+	const uint8_t core_thresh = MAX(bw->params.blob_required_threshold, (uint8_t)245);
+	uint32_t n0 = 0, n1 = 0;
+	uint8_t max0 = 0, max1 = 0;
+	for (uint32_t i = 0; i < count; i++) {
+		const float proj = ((float)pixels[i].x - cx) * ux + ((float)pixels[i].y - cy) * uy;
+		if (proj < 0.0f) {
+			n0++;
+			max0 = MAX(max0, pixels[i].value);
+		} else {
+			n1++;
+			max1 = MAX(max1, pixels[i].value);
+		}
+	}
+	if (n0 < 3 || n1 < 3 || max0 < core_thresh || max1 < core_thresh) {
+		return 1;
+	}
+
+	for (uint32_t i = 0; i < count; i++) {
+		const float proj = ((float)pixels[i].x - cx) * ux + ((float)pixels[i].y - cy) * uy;
+		pixels[i].peak = (proj < 0.0f) ? 0 : 1;
+	}
+	return 2;
+}
+
+/*
  * Stores the scratch pixels of the given peak as a blob, at the weighted greysum centre of the pixels.
  */
 static void
@@ -628,6 +706,9 @@ extent_to_blobs(
 	// Touching LEDs threshold into one blob, split it at each clear peak, the pixels all start on the first peak
 	if (peak_count > 1) {
 		peak_count = split_blob_peaks(bw, count, &bounds);
+	}
+	if (peak_count == 1 && count >= 8 && debug_get_bool_option_constellation_blob_fill_split()) {
+		peak_count = split_blob_by_shape(bw, count, &bounds);
 	}
 	for (uint32_t peak = 0; peak < peak_count && ob->num_blobs < max_blobs; peak++) {
 		store_blob(bw, ob, count, peak);
