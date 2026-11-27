@@ -3183,14 +3183,22 @@ SensorFusion::pushImuSample(const xrt_imu_sample &xr_sample)
 }
 
 void
-SensorFusion::getTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation &out_relation)
+SensorFusion::getTrackedPose(timepoint_ns requested_time_ns,
+                             xrt_space_relation &out_relation,
+                             PoseCovarianceMatrix *out_covariance)
 {
 	out_relation = XRT_SPACE_RELATION_ZERO;
+	if (out_covariance != nullptr) {
+		*out_covariance = PoseCovarianceMatrix::Zero();
+	}
 
 	CovarianceRelationHistoryEntry entry{};
 	auto result = this->device.imu_relation_history.get(requested_time_ns, entry);
 	if (result != M_RELATION_HISTORY_RESULT_INVALID) {
 		out_relation = entry.relation;
+		if (out_covariance != nullptr) {
+			*out_covariance = entry.covariance;
+		}
 	}
 
 	SF_TRACE(this, "Used IMU relation history for pose at ts %" PRIi64 ", got result %d", requested_time_ns,
@@ -3216,18 +3224,26 @@ SensorFusion::getTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation 
 }
 
 void
-SensorFusion::getKeyframeTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation &out_relation)
+SensorFusion::getKeyframeTrackedPose(timepoint_ns requested_time_ns,
+                                     xrt_space_relation &out_relation,
+                                     PoseCovarianceMatrix *out_covariance)
 {
 	out_relation = XRT_SPACE_RELATION_ZERO;
+	if (out_covariance != nullptr) {
+		*out_covariance = PoseCovarianceMatrix::Zero();
+	}
 
 	if (auto keyframe_relation = this->device.keyframe_relation_history.getNearest( //
 	        requested_time_ns,                                                      //
 	        kKeyframeGroupingToleranceNs - 1)) {                                    //
 		out_relation = keyframe_relation->relation;
+		if (out_covariance != nullptr) {
+			*out_covariance = keyframe_relation->covariance;
+		}
 
 		SF_TRACE(this, "Used keyframe relation history for pose at ts %" PRIi64, requested_time_ns);
 	} else {
-		return this->getTrackedPose(requested_time_ns, out_relation);
+		return this->getTrackedPose(requested_time_ns, out_relation, out_covariance);
 	}
 
 	// Convert to OpenXR coordinate space before outputting

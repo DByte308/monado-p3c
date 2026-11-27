@@ -40,6 +40,12 @@ DEBUG_GET_ONCE_OPTION(constellation_tracker_data_recorder_output, "CONSTELLATION
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_deg, "CONSTELLATION_PRIOR_GATE_DEG", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_cm, "CONSTELLATION_PRIOR_GATE_CM", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_gap_ms, "CONSTELLATION_PRIOR_GATE_GAP_MS", 500)
+// Covariance-scaled prior gate (multiplier on 1-sigma prior uncertainty); 0 disables scaling and uses fixed DEG/CM.
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_cov_sigma, "CONSTELLATION_PRIOR_GATE_COV_SIGMA", 4)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_min_deg, "CONSTELLATION_PRIOR_GATE_MIN_DEG", 12)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_max_deg, "CONSTELLATION_PRIOR_GATE_MAX_DEG", 50)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_min_cm, "CONSTELLATION_PRIOR_GATE_MIN_CM", 8)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_max_cm, "CONSTELLATION_PRIOR_GATE_MAX_CM", 45)
 // Re-acquisition may not land this close to another device that is being tracked, unless its orientation agrees
 // with the device's own IMU-carried prediction; 0 disables the check. Needs the prior gate on (DEG > 0).
 DEBUG_GET_ONCE_NUM_OPTION(constellation_reacquire_exclude_cm, "CONSTELLATION_REACQUIRE_EXCLUDE_CM", 6)
@@ -906,7 +912,8 @@ Camera::processSampleFast(CameraSample &sample)
 	// Figure out where all the devices are first, so we can then sort it.
 	for (std::unique_ptr<Device> &device : tracker->devices) {
 		xrt_space_relation device_predicted_relation = XRT_SPACE_RELATION_ZERO; //< AKA "the prior"
-		device->sensor_fusion->getKeyframeTrackedPose(sample.timestamp_ns, device_predicted_relation);
+		optimizer::PoseCovarianceMatrix prior_cov = optimizer::PoseCovarianceMatrix::Zero();
+		device->sensor_fusion->getKeyframeTrackedPose(sample.timestamp_ns, device_predicted_relation, &prior_cov);
 
 		bool prior_pose_valid =
 		    (device_predicted_relation.relation_flags &
@@ -930,6 +937,21 @@ Camera::processSampleFast(CameraSample &sample)
 		auto &device_state = sample.putDeviceState(device->id);
 		device_state.Txr_world_device_prior =
 		    prior_pose_valid ? std::optional<xrt_pose>(device_predicted_relation.pose) : std::nullopt;
+		if (prior_pose_valid) {
+			const double pos_var = prior_cov(optimizer::kPosePosCovIndex, optimizer::kPosePosCovIndex) +
+			                       prior_cov(optimizer::kPosePosCovIndex + 1, optimizer::kPosePosCovIndex + 1) +
+			                       prior_cov(optimizer::kPosePosCovIndex + 2, optimizer::kPosePosCovIndex + 2);
+			const double rot_var = prior_cov(optimizer::kPoseRotCovIndex, optimizer::kPoseRotCovIndex) +
+			                       prior_cov(optimizer::kPoseRotCovIndex + 1, optimizer::kPoseRotCovIndex + 1) +
+			                       prior_cov(optimizer::kPoseRotCovIndex + 2, optimizer::kPoseRotCovIndex + 2);
+			if (std::isfinite(pos_var) && pos_var > 0.0) {
+				device_state.prior_pos_sigma_cm = static_cast<float>(std::sqrt(pos_var) * 100.0);
+			}
+			if (std::isfinite(rot_var) && rot_var > 0.0) {
+				device_state.prior_rot_sigma_deg =
+				    static_cast<float>(std::sqrt(rot_var) * (180.0 / M_PI));
+			}
+		}
 		device_state.Tcv_cam_device_predicted = Tcv_cam_device_predicted;
 	}
 
@@ -1360,12 +1382,29 @@ prior_gate_accepts(ConstellationTracker *tracker,
 	const float dot = fabsf(math_quat_dot(&Txr_world_device.orientation, &prior.orientation));
 	const float angle_deg = 2.0f * acosf(fminf(1.0f, dot)) * (float)(180.0 / M_PI);
 	const float dist_cm = m_vec3_len(Txr_world_device.position - prior.position) * 100.0f;
+
+	float eff_max_deg = (float)max_deg;
+	float eff_max_cm = (float)debug_get_num_option_constellation_prior_gate_cm();
+	const int64_t cov_sigma = debug_get_num_option_constellation_prior_gate_cov_sigma();
+	if (cov_sigma > 0) {
+		if (device_state.prior_rot_sigma_deg > 0.0f) {
+			const float min_d = (float)debug_get_num_option_constellation_prior_gate_min_deg();
+			const float max_d = std::max(min_d, (float)debug_get_num_option_constellation_prior_gate_max_deg());
+			eff_max_deg = std::clamp((float)cov_sigma * device_state.prior_rot_sigma_deg, min_d, max_d);
+		}
+		if (device_state.prior_pos_sigma_cm > 0.0f) {
+			const float min_c = (float)debug_get_num_option_constellation_prior_gate_min_cm();
+			const float max_c = std::max(min_c, (float)debug_get_num_option_constellation_prior_gate_max_cm());
+			eff_max_cm = std::clamp((float)cov_sigma * device_state.prior_pos_sigma_cm, min_c, max_c);
+		}
+	}
+
 	// Per device, so one controller's rejections can be told from the other's.
 	static std::atomic<uint64_t> checked[8], rejected[8];
 	const size_t slot = std::min<size_t>((size_t)device->id, 7);
 	checked[slot]++;
-	const bool angle_ok = angle_deg <= (float)max_deg;
-	const bool dist_ok = dist_cm <= (float)debug_get_num_option_constellation_prior_gate_cm();
+	const bool angle_ok = angle_deg <= eff_max_deg;
+	const bool dist_ok = dist_cm <= eff_max_cm;
 	/*
 	 * Rejected solves that agree with each other over several camera exposures while disagreeing with the prior mean
 	 * the prior is what is wrong (the fusion diverged, e.g. at start-up). A few accepted stragglers keep the gap from
@@ -1460,8 +1499,9 @@ prior_gate_accepts(ConstellationTracker *tracker,
 	const uint64_t n = ++rejected[slot];
 	if (n <= 5 || (n & (n - 1)) == 0) {
 		CT_WARN(tracker,
-		        "Rejected solve #%" PRIu64 " of %" PRIu64 " gated for device %d: %.0f deg / %.0f cm from its prior (%s)",
-		        n, checked[slot].load(), (int)device->id, angle_deg, dist_cm,
+		        "Rejected solve #%" PRIu64 " of %" PRIu64
+		        " gated for device %d: %.0f/%.0f deg, %.0f/%.0f cm from its prior (%s)",
+		        n, checked[slot].load(), (int)device->id, angle_deg, eff_max_deg, dist_cm, eff_max_cm,
 		        !angle_ok && !dist_ok ? "angle and distance" : !angle_ok ? "angle" : "distance");
 	}
 	return false;

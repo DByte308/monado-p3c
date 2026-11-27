@@ -114,6 +114,9 @@ struct DeviceState
 
 	//! The predicted pose of the device in the world at the time of the sample.
 	std::optional<xrt_pose> Txr_world_device_prior{std::nullopt};
+	//! Propagated 1-sigma uncertainty of the prior pose (cm / deg); 0 when unavailable.
+	float prior_pos_sigma_cm{0.0f};
+	float prior_rot_sigma_deg{0.0f};
 	//! The predicted pose of the device relative to the camera at the time of the sample.
 	std::optional<xrt_space_relation> Tcv_cam_device_predicted{std::nullopt};
 

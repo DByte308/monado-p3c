@@ -7,7 +7,7 @@ use super::Hand;
 
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use monado_sys::{t_constellation_device_id_t, t_constellation_tracker, t_constellation_tracker_device, xrt_imu_sink, xrt_pose, XRT_CONSTELLATION_INVALID_DEVICE_ID, t_constellation_tracker_device_params, t_constellation_tracker_add_device, xrt_sink_push_imu, t_constellation_tracker_sample};
+use monado_sys::{t_constellation_device_id_t, t_constellation_tracker, t_constellation_tracker_device, xrt_imu_noise_calibration, xrt_imu_sensor_calibration, xrt_imu_sink, xrt_pose, XRT_CONSTELLATION_INVALID_DEVICE_ID, t_constellation_tracker_device_params, t_constellation_tracker_add_device, xrt_sink_push_imu, t_constellation_tracker_sample};
 use monado_sys::math::{pose_transform_point, quat_rotate_vec3};
 
 #[repr(C)]
@@ -46,6 +46,31 @@ impl Slot {
             imu_sink: ptr::null_mut(),
             // The LED model is moved into the IMU's frame above, using the controller's calibration.
             imu_extrinsics_known: true,
+            // Pimax P3C controller IMU: ±4000 deg/s gyro, ±32 g accel at 500 Hz.
+            imu_calibration: xrt_imu_noise_calibration {
+                gyro: xrt_imu_sensor_calibration {
+                    noise_density: 3.1622777e-4,
+                    scale_factor_noise_density: 9.1287093e-5,
+                    cross_axis_noise_density: 9.1287093e-5,
+                    // 0.97 * 4000 deg/s in rad/s
+                    axis_saturation: 67.719,
+                    saturated_noise_density: 0.25,
+                    bias_random_walk: 1e-4,
+                    bias_initial_sigma: 2e-4,
+                },
+                accel: xrt_imu_sensor_calibration {
+                    noise_density: 1.5811388e-3,
+                    scale_factor_noise_density: 9.1287093e-5,
+                    cross_axis_noise_density: 9.1287093e-5,
+                    // 0.97 * 32 g in m/s^2
+                    axis_saturation: 304.40,
+                    saturated_noise_density: 2.5,
+                    bias_random_walk: 1e-3,
+                    bias_initial_sigma: 1.5e-3,
+                },
+                accel_scale_random_walk: 1e-5,
+                accel_scale_initial_sigma: 0.05,
+            },
         };
         let ret = unsafe {
             t_constellation_tracker_add_device(tracker, &mut params, &mut slot.base, &mut slot.id)

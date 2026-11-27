@@ -705,7 +705,9 @@ public: // Methods
 
 	//! Provides the latest predicted device pose for the requested timestamp.
 	void
-	getTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation &out_relation);
+	getTrackedPose(timepoint_ns requested_time_ns,
+	               xrt_space_relation &out_relation,
+	               PoseCovarianceMatrix *out_covariance = nullptr);
 
 	//! Drops the fusion state so the next camera sample starts it again (the tracker found its prediction lost).
 	void
@@ -716,7 +718,9 @@ public: // Methods
 	 * poses, if available.
 	 */
 	void
-	getKeyframeTrackedPose(timepoint_ns requested_time_ns, xrt_space_relation &out_relation);
+	getKeyframeTrackedPose(timepoint_ns requested_time_ns,
+	                       xrt_space_relation &out_relation,
+	                       PoseCovarianceMatrix *out_covariance = nullptr);
 
 	/*!
 	 * Appends any camera samples into @p pending, before sorting pending by timestamp order.
