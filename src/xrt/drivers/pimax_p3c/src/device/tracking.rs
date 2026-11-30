@@ -8,7 +8,7 @@ use pimax_protocol::status::hmd::HmdStatus;
 use arraydeque::{ArrayDeque, Wrapping};
 use pimax_protocol::status::controller::ControllerStatus;
 use std::f32::consts::FRAC_1_SQRT_2;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use monado_sys::{math_pose_covariance_transform_parent, math_pose_transform, xrt_pose, xrt_pose_covariance, xrt_quat, xrt_space_relation, xrt_space_relation_flags, xrt_vec3};
 
@@ -37,6 +37,8 @@ pub struct Tracking {
     pub camera_settings: CameraSettings,
     pub hmd_status: Mutex<Option<Latest<HmdStatus>>>,
     pub controller_status: [Mutex<Option<Latest<ControllerStatus>>>; 2],
+    /// Last reported controller battery percent (0..=100), or `u8::MAX` if unknown.
+    pub controller_battery_percent: [AtomicU8; 2],
     controller_haptic_queue: Mutex<ArrayDeque<ControllerHapticFrame, 16, Wrapping>>,
 }
 
@@ -52,8 +54,22 @@ impl Tracking {
             camera_settings: CameraSettings::default(),
             hmd_status: Mutex::new(None),
             controller_status: [Mutex::new(None), Mutex::new(None)],
+            controller_battery_percent: [AtomicU8::new(u8::MAX), AtomicU8::new(u8::MAX)],
             controller_haptic_queue: Mutex::new(ArrayDeque::new()),
         }
+    }
+
+    pub fn controller_battery(&self, hand: Hand, now_ns: i64, timeout_ns: i64) -> Option<u8> {
+        let connected = self.controller_status[hand as usize]
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| now_ns - l.timestamp_ns < timeout_ns);
+        if !connected {
+            return None;
+        }
+        let pct = self.controller_battery_percent[hand as usize].load(Ordering::Relaxed);
+        (pct <= 100).then_some(pct)
     }
 
     pub fn queue_haptic_frame(&self, haptic: ControllerHapticFrame) {

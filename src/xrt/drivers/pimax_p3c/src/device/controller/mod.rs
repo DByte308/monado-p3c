@@ -57,6 +57,7 @@ impl PimaxController {
         set_str(&mut me.base.serial, &format!("{serial}-{side}"));
         me.base.supported.orientation_tracking = true;
         me.base.supported.position_tracking = true;
+        me.base.supported.battery_status = true;
 
         unsafe {
             u_device_populate_function_pointers(
@@ -67,9 +68,47 @@ impl PimaxController {
         }
         me.base.update_inputs = Some(update_inputs);
         me.base.set_output = Some(set_output);
+        me.base.get_battery_status = Some(get_battery_status);
 
         Box::into_raw(me) as *mut xrt_device
     }
+}
+
+unsafe extern "C" fn get_battery_status(
+    xdev: *mut xrt_device,
+    out_present: *mut bool,
+    out_charging: *mut bool,
+    out_charge: *mut f32,
+) -> xrt_result_t {
+    const CONTROLLER_TIMEOUT_NS: i64 = 2_000_000_000;
+    let me = unsafe { &*(xdev as *const PimaxController) };
+    let pct = me
+        .tracking
+        .controller_battery(me.hand, crate::util::now_ns(), CONTROLLER_TIMEOUT_NS);
+    unsafe {
+        if let Some(pct) = pct {
+            if !out_present.is_null() {
+                *out_present = true;
+            }
+            if !out_charging.is_null() {
+                *out_charging = false;
+            }
+            if !out_charge.is_null() {
+                *out_charge = pct as f32 / 100.0;
+            }
+        } else {
+            if !out_present.is_null() {
+                *out_present = false;
+            }
+            if !out_charging.is_null() {
+                *out_charging = false;
+            }
+            if !out_charge.is_null() {
+                *out_charge = 0.0;
+            }
+        }
+    }
+    xrt_result::XRT_SUCCESS
 }
 
 unsafe extern "C" fn update_inputs(xdev: *mut xrt_device) -> xrt_result_t {

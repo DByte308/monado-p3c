@@ -68,8 +68,8 @@ impl StatusFile {
                 .unwrap()
                 .as_ref()
                 .is_some_and(|l| now - l.timestamp_ns < CONTROLLER_TIMEOUT_NS);
-            // The controller status report decode has no battery field.
-            json!({ "connected": connected, "battery_percent": null })
+            let battery_percent = tracking.controller_battery(hand, now, CONTROLLER_TIMEOUT_NS);
+            json!({ "connected": connected, "battery_percent": battery_percent })
         };
         let ipd_mm = tracking.ipd_meters().map(|m| (m as f64 * 100_000.0).round() / 100.0);
         let unix_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);

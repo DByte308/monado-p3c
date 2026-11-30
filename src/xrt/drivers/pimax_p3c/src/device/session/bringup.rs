@@ -1,7 +1,7 @@
 use super::command::CommandSession;
 use super::log::LogSession;
 use super::status_file::StatusFile;
-use super::status::StatusSession;
+use super::status::{ControllerReportStream, StatusSession};
 use super::usb_thread::UsbThreads;
 use super::{Interfaces, calibration, extras, refresh_hz, video};
 use crate::device::hmd::PimaxP3CHmdDisplay;
@@ -264,7 +264,7 @@ impl Sessions {
         let hmd_status_thread =
             StatusSession::spawn_thread(hmd_status_stream, tracking.clone(), stop.clone());
         let controller_status_thread = controller_status_stream
-            .map(|stream| StatusSession::spawn_thread(stream, tracking.clone(), stop.clone()));
+            .map(|stream| StatusSession::spawn_thread(ControllerReportStream(stream), tracking.clone(), stop.clone()));
 
         let mut session =
             CommandSession::new(cmd, required_rate, tracking, status_file, stop.clone(), upscale_supported);

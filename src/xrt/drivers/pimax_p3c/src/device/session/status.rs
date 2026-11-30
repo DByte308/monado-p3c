@@ -10,9 +10,30 @@ use std::marker::PhantomData;
 
 use pimax_protocol::device::PimaxSubDevice;
 use pimax_protocol::status::imu::ImuSample;
-use pimax_protocol::status::stream::StatusStream;
+use pimax_protocol::status::stream::{ControllerStatusStream, StatusStream};
+use pimax_protocol::HidTransport;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// Controller status report plus raw battery percentage from HID byte 46 (0..=100).
+pub(super) struct ControllerReport {
+    status: ControllerStatus,
+    battery_percent: Option<u8>,
+}
+
+pub(super) struct ControllerReportStream(pub(super) ControllerStatusStream);
+
+impl StatusStream<ControllerReport> for ControllerReportStream {
+    fn hid(&self) -> &dyn HidTransport {
+        self.0.hid()
+    }
+
+    fn parse(&self, report: &[u8]) -> Option<ControllerReport> {
+        let status = self.0.parse(report)?;
+        let battery_percent = report.get(46).copied().filter(|&b| b <= 100);
+        Some(ControllerReport { status, battery_percent })
+    }
+}
 
 /// Per-hand controller pipeline counters, logged once a second from the HMD stream (which always runs).
 #[derive(Default)]
@@ -309,6 +330,31 @@ impl OnReport for HmdStatus {
             status: self,
             timestamp_ns: host_ns,
         });
+    }
+}
+
+impl OnReport for ControllerReport {
+    fn on_status(self, tracking: &Tracking) {
+        if let Some(pct) = self.battery_percent {
+            let hand = match self.status.device {
+                PimaxSubDevice::ControllerLeft => Some(Hand::Left),
+                PimaxSubDevice::ControllerRight => Some(Hand::Right),
+                _ => None,
+            };
+            if let Some(hand) = hand {
+                let prev = tracking.controller_battery_percent[hand as usize].swap(pct, Ordering::Relaxed);
+                if prev == u8::MAX {
+                    info!(
+                        "{} controller battery: {pct}%",
+                        match hand {
+                            Hand::Left => "left",
+                            Hand::Right => "right",
+                        }
+                    );
+                }
+            }
+        }
+        self.status.on_status(tracking);
     }
 }
 
