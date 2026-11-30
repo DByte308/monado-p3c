@@ -73,11 +73,27 @@ fn resolve_crystal_super_engine(
         Ok(SuperOpticalEngine::Oled) => PimaxP3CHmdDisplay::CrystalSuperOLED,
         Ok(SuperOpticalEngine::Ppd50) => PimaxP3CHmdDisplay::CrystalSuper50PPD,
         Ok(SuperOpticalEngine::Ppd57) => PimaxP3CHmdDisplay::CrystalSuper57PPD,
-        Err(pimax_protocol::Error::UnexpectedPayload(ref p)) if p.as_slice() == [0x01, 0x45] => {
-            warn!(
-                "optical engine returned 0x45 (Ultrawide with status bit 0 set); using Crystal Super Ultrawide"
-            );
-            PimaxP3CHmdDisplay::CrystalSuperUltrawide
+        Err(pimax_protocol::Error::UnexpectedPayload(ref p)) if p.len() == 2 && p[0] == 0x01 => {
+            let raw = p[1];
+            let engine_type = (raw >> 4) & 0x0f;
+            let flags = raw & 0x0f;
+            let resolved = match engine_type {
+                1 => Some(PimaxP3CHmdDisplay::CrystalSuper57PPD),
+                2 => Some(PimaxP3CHmdDisplay::CrystalSuper50PPD),
+                3 => Some(PimaxP3CHmdDisplay::CrystalSuperOLED),
+                4 => Some(PimaxP3CHmdDisplay::CrystalSuperUltrawide),
+                _ => None,
+            };
+            if let Some(m) = resolved {
+                warn!(
+                    "optical engine returned 0x{raw:02X} (type={engine_type}, flags=0x{flags:X}); using {}",
+                    m.display_name()
+                );
+                m
+            } else {
+                warn!("could not read the optical engine (raw 0x{raw:02X}), assuming 50 PPD");
+                model
+            }
         }
         Err(e) => {
             warn!("could not read the optical engine, assuming 50 PPD: {e}");
