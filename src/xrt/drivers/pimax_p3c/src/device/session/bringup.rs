@@ -37,6 +37,26 @@ pub fn identify(cmd: &CommandDevice, model: PimaxP3CHmdDisplay) -> Option<Identi
     })
 }
 
+fn parse_optical_engine_override() -> Option<PimaxP3CHmdDisplay> {
+    let raw = std::env::var("PIMAX_OPTICAL_ENGINE").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "ultrawide" | "uw" => Some(PimaxP3CHmdDisplay::CrystalSuperUltrawide),
+        "50ppd" | "50" => Some(PimaxP3CHmdDisplay::CrystalSuper50PPD),
+        "57ppd" | "57" => Some(PimaxP3CHmdDisplay::CrystalSuper57PPD),
+        "oled" | "micro-oled" | "microoled" => Some(PimaxP3CHmdDisplay::CrystalSuperOLED),
+        _ => {
+            warn!(
+                "ignoring unknown PIMAX_OPTICAL_ENGINE='{trimmed}' (expected ultrawide, 50ppd, 57ppd, or oled)"
+            );
+            None
+        }
+    }
+}
+
 fn resolve_crystal_super_engine(
     cmd: &CommandDevice,
     model: PimaxP3CHmdDisplay,
@@ -44,11 +64,21 @@ fn resolve_crystal_super_engine(
     if model != PimaxP3CHmdDisplay::CrystalSuper50PPD {
         return model;
     }
+    if let Some(override_model) = parse_optical_engine_override() {
+        info!("PIMAX_OPTICAL_ENGINE override: using {}", override_model.display_name());
+        return override_model;
+    }
     match cmd.query(&CmdVisionSts1) {
         Ok(SuperOpticalEngine::Ultrawide) => PimaxP3CHmdDisplay::CrystalSuperUltrawide,
         Ok(SuperOpticalEngine::Oled) => PimaxP3CHmdDisplay::CrystalSuperOLED,
         Ok(SuperOpticalEngine::Ppd50) => PimaxP3CHmdDisplay::CrystalSuper50PPD,
         Ok(SuperOpticalEngine::Ppd57) => PimaxP3CHmdDisplay::CrystalSuper57PPD,
+        Err(pimax_protocol::Error::UnexpectedPayload(ref p)) if p.as_slice() == [0x01, 0x45] => {
+            warn!(
+                "optical engine returned 0x45 (Ultrawide with status bit 0 set); using Crystal Super Ultrawide"
+            );
+            PimaxP3CHmdDisplay::CrystalSuperUltrawide
+        }
         Err(e) => {
             warn!("could not read the optical engine, assuming 50 PPD: {e}");
             model
