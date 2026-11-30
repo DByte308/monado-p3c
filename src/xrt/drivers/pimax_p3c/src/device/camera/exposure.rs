@@ -105,6 +105,18 @@ pub struct IrAutoExposure;
 
 impl IrAutoExposure {
     pub fn update(&mut self, tracking: &Tracking, header: &FrameHeader, band: &FrameRef) {
+        // Pimax Play keeps IR fixed at 40 us / gain 62 (0x28 / 0x3e). Dynamic IR dimming dropped
+        // gain down to 4 after close-up passes, starving grazing-angle LEDs at arm's length.
+        // Set PIMAX_IR_AUTO_EXPOSURE=1 to re-enable dynamic IR auto-exposure.
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let enabled = *ENABLED.get_or_init(|| {
+            std::env::var("PIMAX_IR_AUTO_EXPOSURE")
+                .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "on"))
+                .unwrap_or(false)
+        });
+        if !enabled {
+            return;
+        }
         let settings = &tracking.camera_settings;
         let (exposure, gain) = settings.ir();
         if !ready(header, exposure, gain) {

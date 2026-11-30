@@ -17,7 +17,9 @@ impl CameraSettings {
     pub const DEFAULT_EXPOSURE_VISUAL_US: u16 = 3500;
     pub const DEFAULT_GAIN_VISUAL: u16 = 60;
     pub const DEFAULT_EXPOSURE_IR_US: u16 = 0x28;
-    pub const DEFAULT_GAIN_IR: u16 = 20;
+    // Matches Pimax Play's fixed IR setting (0x28 = 40 us, 0x3e = gain 62) so grazing-angle LEDs
+    // stay visible at arm's length during fast swings.
+    pub const DEFAULT_GAIN_IR: u16 = 0x3e;
 
     pub fn to_cmd(&self) -> CmdSetCameraSettings {
         let clamp = |v: &AtomicU16, (lo, hi): (u16, u16)| v.load(Ordering::Relaxed).clamp(lo, hi);
