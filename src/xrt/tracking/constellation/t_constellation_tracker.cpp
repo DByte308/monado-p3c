@@ -41,12 +41,12 @@ DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_deg, "CONSTELLATION_PRIOR_GAT
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_cm, "CONSTELLATION_PRIOR_GATE_CM", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_gap_ms, "CONSTELLATION_PRIOR_GATE_GAP_MS", 500)
 // Separate gravity-aligned tilt gate (deg) to reject near-planar LED ring flips tighter than yaw; 0 disables it.
-DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_tilt_deg, "CONSTELLATION_PRIOR_GATE_TILT_DEG", 15)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_tilt_deg, "CONSTELLATION_PRIOR_GATE_TILT_DEG", 20)
 // Covariance-scaled prior gate (multiplier on 1-sigma prior uncertainty); 0 disables scaling and uses fixed DEG/CM.
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_cov_sigma, "CONSTELLATION_PRIOR_GATE_COV_SIGMA", 4)
-DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_min_deg, "CONSTELLATION_PRIOR_GATE_MIN_DEG", 12)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_min_deg, "CONSTELLATION_PRIOR_GATE_MIN_DEG", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_max_deg, "CONSTELLATION_PRIOR_GATE_MAX_DEG", 50)
-DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_min_cm, "CONSTELLATION_PRIOR_GATE_MIN_CM", 8)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_min_cm, "CONSTELLATION_PRIOR_GATE_MIN_CM", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_max_cm, "CONSTELLATION_PRIOR_GATE_MAX_CM", 45)
 // Re-acquisition may not land this close to another device that is being tracked, unless its orientation agrees
 // with the device's own IMU-carried prediction; 0 disables the check. Needs the prior gate on (DEG > 0).
@@ -1411,8 +1411,8 @@ prior_gate_accepts(ConstellationTracker *tracker,
 			const float max_d = std::max(min_d, (float)debug_get_num_option_constellation_prior_gate_max_deg());
 			eff_max_deg = std::clamp((float)cov_sigma * device_state.prior_rot_sigma_deg, min_d, max_d);
 			if (tilt_cfg > 0) {
-				const float min_t = std::min((float)tilt_cfg, 10.0f);
-				const float max_t = std::max((float)tilt_cfg, std::min(30.0f, (float)tilt_cfg * 2.0f));
+				const float min_t = (float)tilt_cfg;
+				const float max_t = std::max(min_t, std::min(40.0f, (float)tilt_cfg * 2.0f));
 				eff_tilt_deg =
 				    std::clamp((float)cov_sigma * 0.75f * device_state.prior_rot_sigma_deg, min_t, max_t);
 			}
