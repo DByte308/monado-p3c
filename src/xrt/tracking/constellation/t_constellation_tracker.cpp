@@ -40,6 +40,10 @@ DEBUG_GET_ONCE_OPTION(constellation_tracker_data_recorder_output, "CONSTELLATION
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_deg, "CONSTELLATION_PRIOR_GATE_DEG", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_cm, "CONSTELLATION_PRIOR_GATE_CM", 25)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_gap_ms, "CONSTELLATION_PRIOR_GATE_GAP_MS", 500)
+// Delay (ms) and minimum consecutive shallow-search failures before deep search runs for a lost device.
+// Upstream hardcoded 1000 ms and 10 failures (~333-1333 ms recovery lag after occlusion).
+DEBUG_GET_ONCE_NUM_OPTION(constellation_deep_search_delay_ms, "CONSTELLATION_DEEP_SEARCH_DELAY_MS", 200)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_deep_search_min_fails, "CONSTELLATION_DEEP_SEARCH_MIN_FAILS", 2)
 // Separate gravity-aligned tilt gate (deg) to reject near-planar LED ring flips tighter than yaw; 0 disables it.
 DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_tilt_deg, "CONSTELLATION_PRIOR_GATE_TILT_DEG", 20)
 // Covariance-scaled prior gate (multiplier on 1-sigma prior uncertainty); 0 disables scaling and uses fixed DEG/CM.
@@ -762,6 +766,11 @@ Camera::processSampleSlow(CameraSample &sample)
 					    device_camera_data.last_seen_sequence_id.has_value() &&
 					    (sequence_id - device_camera_data.last_seen_sequence_id.value() <= 3);
 
+					const int64_t deep_delay_ns =
+					    debug_get_num_option_constellation_deep_search_delay_ms() * U_TIME_1MS_IN_NS;
+					const int64_t deep_min_fails =
+					    debug_get_num_option_constellation_deep_search_min_fails();
+					const bool long_lost = time_since_any_solve_ns >= (U_TIME_1MS_IN_NS * 500LL);
 					if (seen_by_any_camera_recently && !seen_by_this_camera_recently) {
 						/*
 						 * If the device has not been seen in the most recent 3 frames in this
@@ -769,11 +778,11 @@ Camera::processSampleSlow(CameraSample &sample)
 						 * shallow search for it.
 						 */
 						continue;
-					} else if ((time_since_any_solve_ns < (U_TIME_1MS_IN_NS * 1000LL) ||
-					            this->shallow_searches_failed.load() < 10) &&
+					} else if ((time_since_any_solve_ns < deep_delay_ns ||
+					            (!long_lost && this->shallow_searches_failed.load() < deep_min_fails)) &&
 					           (search_flags & CS_FLAG_DEEP_SEARCH)) {
-						// Don't do a deep search until a shallow search has failed for one full
-						// second, or we've failed less than 10 shallow searches for any device.
+						// Don't do a deep search until the device has been unseen for deep_delay_ns
+						// and shallow search has failed deep_min_fails times (unless already long_lost).
 						continue;
 					}
 				}
