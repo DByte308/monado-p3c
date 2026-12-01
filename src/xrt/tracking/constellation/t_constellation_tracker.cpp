@@ -202,7 +202,7 @@ run_room_calibration_func(void *ptr)
 			    .gyro_bias = result.imu.gyro_bias,
 			    .accel_scale = result.imu.accel_scale,
 			    .Qcv_model_imu =
-			        device->params.imu_extrinsics_known ? (xrt_quat)XRT_QUAT_IDENTITY : result.imu.Qcv_model_imu,
+			        device->params.imu_extrinsics_known ? xrt_quat_f64{0.0, 0.0, 0.0, 1.0} : result.imu.Qcv_model_imu,
 			});
 		}
 	}
