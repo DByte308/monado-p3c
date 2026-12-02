@@ -5,7 +5,6 @@ mod controller;
 pub mod hmd;
 pub mod session;
 mod slam;
-pub(crate) mod smoothing;
 mod tracking;
 
 use crate::device::hmd::distortion::PimaxDeviceConfig;

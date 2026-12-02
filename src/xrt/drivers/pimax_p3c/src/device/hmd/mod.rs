@@ -213,15 +213,12 @@ unsafe extern "C" fn pimax_get_tracked_pose(
     }
     let me = unsafe { &*(xdev as *mut PimaxHmd) };
 
-    let mut relation = me.tracking.slam_pose(at_ns).unwrap_or(xrt_space_relation {
+    let relation = me.tracking.slam_pose(at_ns).unwrap_or(xrt_space_relation {
         relation_flags: xrt_space_relation_flags::XRT_SPACE_RELATION_ORIENTATION_VALID_BIT,
         pose: XRT_POSE_IDENTITY,
         linear_velocity: XRT_VEC3_ZERO,
         angular_velocity: XRT_VEC3_ZERO,
     });
-    if relation.relation_flags.0 != 0 {
-        relation.pose = crate::device::smoothing::HMD_FILTER.filter_hmd(at_ns, relation.pose);
-    }
     unsafe { *out = relation };
     xrt_result::XRT_SUCCESS
 }
