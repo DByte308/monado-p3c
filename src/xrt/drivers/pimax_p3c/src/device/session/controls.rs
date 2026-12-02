@@ -1,10 +1,11 @@
 //! Headset controls that can change while the session runs (live settings, see `crate::live`):
-//! panel brightness, display upscaling, and restarting the headset.
+//! panel brightness, local dimming, display upscaling, and restarting the headset.
 //!
-//! - `PIMAX_BRIGHTNESS`  1..=100, sent whenever it changes (unset: the headset keeps its own setting)
-//! - `PIMAX_UPSCALE`     "1" on, "0" or unset off (the bring-up sequence switches upscaling off, so off is the state
+//! - `PIMAX_BRIGHTNESS`     1..=100, sent whenever it changes (unset: the headset keeps its own setting)
+//! - `PIMAX_LOCAL_DIMMING`  0..=100, sent via Vision KV `ld_level` whenever it changes (unset: keeps headset default)
+//! - `PIMAX_UPSCALE`        "1" on, "0" or unset off (the bring-up sequence switches upscaling off, so off is the state
 //!   a session starts in; going back to unset switches it off again)
-//! - `PIMAX_RESTART_AT`  a Unix time in milliseconds, read from the live file only (never from the environment or a
+//! - `PIMAX_RESTART_AT`     a Unix time in milliseconds, read from the live file only (never from the environment or a
 //!   stored setting); the headset restarts at most once per session, and only for a request newer than the
 //!   service's start.
 
@@ -13,6 +14,7 @@ use pimax_protocol::device::PimaxSubDevice;
 use pimax_protocol::{CmdResult, CommandDevice, Error, Matcher};
 
 const BRIGHTNESS_ENV: &str = "PIMAX_BRIGHTNESS";
+const LOCAL_DIMMING_ENV: &str = "PIMAX_LOCAL_DIMMING";
 const UPSCALE_ENV: &str = "PIMAX_UPSCALE";
 const RESTART_ENV: &str = "PIMAX_RESTART_AT";
 const IPD_ENV: &str = "PIMAX_IPD_MM";
@@ -64,6 +66,42 @@ impl Command for SetBrightness {
     }
 }
 
+/// Hardware local dimming level (`0..=100`) via Vision `ld_level` KV write (`0x26`, `opt = 0x05`).
+///
+/// Note: `pimax_protocol::cmd::kv_write::CmdKvWrite` writes a 4-byte LE length, whereas P3C
+/// Vision expects `[key (8 B), len (u8 = 1), val (u8)]` (matching `CmdKvRead`'s 1-byte length).
+struct SetLocalDimming(u8);
+
+impl SetLocalDimming {
+    const KEY: [u8; 8] = *b"ld_level";
+}
+
+impl Command for SetLocalDimming {
+    const ID: u8 = 0x26;
+
+    fn cmd_opt(&self) -> PimaxSubDevice {
+        PimaxSubDevice::Vision
+    }
+
+    fn write_payload(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&Self::KEY);
+        out.push(1);
+        out.push(self.0.min(100));
+    }
+
+    fn matcher(&self) -> Matcher {
+        Matcher::Key(Self::KEY)
+    }
+}
+
+impl Query for SetLocalDimming {
+    type Response = Vec<u8>;
+
+    fn decode(result: CmdResult) -> pimax_protocol::Result<Self::Response> {
+        Ok(result.payload)
+    }
+}
+
 /// Display upscaling on or off.
 struct SetUpscale(bool);
 
@@ -92,6 +130,11 @@ fn parse_brightness(v: &str) -> Option<u8> {
     n.is_finite().then(|| n.round().clamp(1.0, 100.0) as u8)
 }
 
+fn parse_local_dimming(v: &str) -> Option<u8> {
+    let n: f64 = v.trim().parse().ok()?;
+    n.is_finite().then(|| n.round().clamp(0.0, 100.0) as u8)
+}
+
 fn parse_upscale(v: &str) -> Option<bool> {
     match v.trim() {
         "1" | "on" | "true" => Some(true),
@@ -109,6 +152,7 @@ pub(super) struct Controls {
     generation: Option<u64>,
     started_ms: u64,
     brightness: Option<u8>,
+    local_dimming: Option<u8>,
     ipd_mm: Option<f32>,
     upscale: Option<bool>,
     /// False on models where upscaling showed no effect (Crystal Super series): the setting is ignored there.
@@ -126,6 +170,7 @@ impl Controls {
             generation: None,
             started_ms: crate::live::process_started_ms(),
             brightness: None,
+            local_dimming: None,
             ipd_mm: initial_ipd,
             upscale: upscale_off_at_start.then_some(false),
             upscale_supported,
@@ -146,6 +191,17 @@ impl Controls {
                 info!("panel brightness {b}");
                 cmd.send(&SetBrightness(b))?;
                 self.brightness = Some(b);
+            }
+        }
+        if let Some(ld) = crate::live::get_str(LOCAL_DIMMING_ENV).as_deref().and_then(parse_local_dimming) {
+            if self.local_dimming != Some(ld) {
+                match cmd.query(&SetLocalDimming(ld)) {
+                    Ok(ack) => {
+                        info!("local dimming {ld} (live), ack {ack:02x?}");
+                        self.local_dimming = Some(ld);
+                    }
+                    Err(e) => warn!("local dimming {ld} (live) failed: {e}"),
+                }
             }
         }
         if let Some(mm) = crate::live::get_str(IPD_ENV).as_deref().and_then(parse_ipd) {
@@ -194,6 +250,17 @@ mod tests {
         assert_eq!(parse_brightness("400"), Some(100));
         assert_eq!(parse_brightness("nan"), None);
         assert_eq!(parse_brightness("x"), None);
+        assert_eq!(parse_local_dimming("-5"), Some(0));
+        assert_eq!(parse_local_dimming("0"), Some(0));
+        assert_eq!(parse_local_dimming("50"), Some(50));
+        assert_eq!(parse_local_dimming("100"), Some(100));
+        assert_eq!(parse_local_dimming("150"), Some(100));
+        assert_eq!(parse_local_dimming("nan"), None);
+        assert_eq!(parse_local_dimming(""), None);
+        let ld_req = SetLocalDimming(80).request();
+        assert_eq!(ld_req.cmd_id, 0x26);
+        assert_eq!(ld_req.cmd_opt, 0x05);
+        assert_eq!(ld_req.payload, b"ld_level\x01\x50");
         assert_eq!(parse_upscale("1"), Some(true));
         assert_eq!(parse_upscale("0"), Some(false));
         assert_eq!(parse_upscale(""), None);
