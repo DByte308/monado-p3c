@@ -424,6 +424,23 @@ oxr_system_fill_view_configs_locked(struct oxr_logger *log, uint32_t view_count,
 		}
 	}
 
+#if defined(OXR_HAVE_VARJO_quad_views)
+	// Per the OpenXR spec, xrEnumerateViewConfigurations returns view configurations in
+	// preference order (highest first). When an app explicitly enables XR_VARJO_quad_views
+	// (and quad views are allowed), place PRIMARY_QUAD_VARJO first so engines like Unreal
+	// (OpenXRHMD / VarjoOpenXR) select quad views instead of stopping at PRIMARY_STEREO.
+	for (uint32_t i = 1; i < sys->view_config_count; i++) {
+		if (sys->view_configs[i].view_config_type == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_QUAD_VARJO) {
+			struct oxr_view_config_properties quad = sys->view_configs[i];
+			for (uint32_t j = i; j > 0; j--) {
+				sys->view_configs[j] = sys->view_configs[j - 1];
+			}
+			sys->view_configs[0] = quad;
+			break;
+		}
+	}
+#endif
+
 	return XR_SUCCESS;
 }
 
