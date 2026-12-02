@@ -2,6 +2,7 @@ pub mod distortion;
 mod startup;
 pub(crate) mod views;
 
+use crate::device::anchor::Anchor;
 use crate::device::camera::Cameras;
 use crate::device::hmd::distortion::PimaxDeviceConfig;
 use crate::device::session::bringup::Identity;
@@ -84,6 +85,7 @@ pub struct PimaxHmd {
     cameras: Option<Cameras>,
     usb_threads: UsbThreads,
     eye: Option<Arc<crate::device::eye::EyeTracker>>,
+    anchor: Option<Anchor>,
 }
 
 pub fn create(
@@ -106,6 +108,7 @@ pub fn create(
         cameras: None,
         usb_threads,
         eye: None,
+        anchor: Anchor::new(),
     });
     me.describe(identity);
     unsafe { views::setup_views(&mut me) };
@@ -213,12 +216,16 @@ unsafe extern "C" fn pimax_get_tracked_pose(
     }
     let me = unsafe { &*(xdev as *mut PimaxHmd) };
 
-    let relation = me.tracking.slam_pose(at_ns).unwrap_or(xrt_space_relation {
+    let mut relation = me.tracking.slam_pose(at_ns).unwrap_or(xrt_space_relation {
         relation_flags: xrt_space_relation_flags::XRT_SPACE_RELATION_ORIENTATION_VALID_BIT,
         pose: XRT_POSE_IDENTITY,
         linear_velocity: XRT_VEC3_ZERO,
         angular_velocity: XRT_VEC3_ZERO,
     });
+    if let Some(anchor) = &me.anchor {
+        anchor.record(at_ns, &relation);
+        anchor.apply(&mut relation);
+    }
     unsafe { *out = relation };
     xrt_result::XRT_SUCCESS
 }
