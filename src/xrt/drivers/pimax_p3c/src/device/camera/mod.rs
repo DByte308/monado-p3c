@@ -2,11 +2,13 @@ mod exposure;
 pub mod camera_settings;
 mod auto_exposure;
 pub mod frame;
+mod tap;
 
 use crate::device::tracking::Tracking;
 use crate::util::now_ns;
 use exposure::{IrAutoExposure, VisualAutoExposure};
 use frame::FrameRef;
+use tap::FrameTap;
 use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
 
 use std::ffi::{CStr, c_char, c_void};
@@ -53,6 +55,7 @@ impl Cameras {
             stale_visual: 0,
             visual_exposure: VisualAutoExposure::new(),
             ir_exposure: IrAutoExposure,
+            tap: FrameTap::new(),
         }));
         // The hub has a single layout and its frame rate is set over HID, so any mode will do.
         let started = unsafe {
@@ -109,6 +112,7 @@ struct CameraSource {
     stale_visual: u64,
     visual_exposure: VisualAutoExposure,
     ir_exposure: IrAutoExposure,
+    tap: Option<FrameTap>,
 }
 
 unsafe extern "C" fn receive_frame(sink: *mut xrt_frame_sink, captured: *mut xrt_frame) {
@@ -166,6 +170,9 @@ impl CameraSource {
         self.visual_exposure.update(&self.tracking, header, &band.cams(0, self.visual_sinks.len()));
         trace!("pushing frame to SLAM tracker");
         push_cams(band, &self.visual_sinks);
+        if let Some(tap) = &mut self.tap {
+            tap.push(timestamp_ns, band);
+        }
         if !self.visual_sinks.is_empty() && !self.tracking.slam_frames_started.load(Ordering::Relaxed) {
             info!("first slam frame received");
             self.tracking.slam_frames_started.store(true, Ordering::Release);
