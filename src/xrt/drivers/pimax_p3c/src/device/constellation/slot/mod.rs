@@ -17,11 +17,10 @@ pub struct Slot {
     imu_sink: AtomicPtr<xrt_imu_sink>,
     t_imu_device: xrt_pose,
     id: t_constellation_device_id_t,
-    hand: Hand,
 }
 
 impl Slot {
-    fn new(hand: Hand, tracker: *mut t_constellation_tracker, t_imu_device: xrt_pose) -> Box<Self> {
+    fn new(tracker: *mut t_constellation_tracker, t_imu_device: xrt_pose) -> Box<Self> {
         Box::new(Slot {
             base: t_constellation_tracker_device {
                 push_constellation_tracker_sample: Some(slot_push_sample),
@@ -30,7 +29,6 @@ impl Slot {
             imu_sink: AtomicPtr::new(ptr::null_mut()),
             t_imu_device,
             id: XRT_CONSTELLATION_INVALID_DEVICE_ID as t_constellation_device_id_t,
-            hand,
         })
     }
 
@@ -40,7 +38,7 @@ impl Slot {
         mut model: LedModel,
     ) -> Option<Box<Self>> {
         model_to_imu_frame(&mut model);
-        let mut slot = Self::new(hand, tracker, model.device_to_imu);
+        let mut slot = Self::new(tracker, model.device_to_imu);
         let mut params = t_constellation_tracker_device_params {
             led_model: model.as_tracker_model(),
             imu_sink: ptr::null_mut(),

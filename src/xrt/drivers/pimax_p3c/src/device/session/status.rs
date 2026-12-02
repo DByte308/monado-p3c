@@ -72,17 +72,6 @@ impl ControllerDiag {
     }
 }
 
-/// Diagnostic A/B switch for the HMD IMU per-sample timestamp factor: `PIMAX_IMU_TS_SCALE` (default 1000 = us -> ns;
-/// upstream ae0895d41 used 100).
-fn imu_ts_scale() -> i64 {
-    static S: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    *S.get_or_init(|| {
-        let v = crate::util::option_num("PIMAX_IMU_TS_SCALE", 1000);
-        info!("HMD IMU per-sample timestamp scale {v}");
-        v
-    })
-}
-
 /// Gate for the HMD's device clock before it reaches the shared skew tracker (which also times camera frames and
 /// controllers). A report is accepted when its device clock advanced like the host clock (within 100 ms) since the
 /// last accepted report. Otherwise it becomes a candidate, and the next report consistent with the candidate rebases
@@ -126,34 +115,6 @@ fn hmd_timestamp_plausible(device_ns: i64) -> bool {
     }
     *candidate = Some((device_ns, host));
     false
-}
-
-/// Controller IMU axis adapter, `PIMAX_CTRL_IMU_AXES` = three of x,y,z with optional '-' (default "x,y,z" = raw).
-/// The HMD's IMU needs (-x, y, -z) to land in its calibration frame (`to_headset_frame_vec`).
-fn controller_axes(v: [f64; 3]) -> [f64; 3] {
-    static MAP: std::sync::OnceLock<[(usize, f64); 3]> = std::sync::OnceLock::new();
-    let map = MAP.get_or_init(|| {
-        let raw = std::env::var("PIMAX_CTRL_IMU_AXES").unwrap_or_else(|_| "x,y,z".into());
-        let parsed: Option<Vec<(usize, f64)>> = raw
-            .split(',')
-            .map(|t| {
-                let t = t.trim();
-                let (sign, axis) = t.strip_prefix('-').map_or((1.0, t), |a| (-1.0, a));
-                ["x", "y", "z"].iter().position(|n| *n == axis).map(|i| (i, sign))
-            })
-            .collect();
-        match parsed.filter(|v| v.len() == 3) {
-            Some(v) => {
-                info!("controller IMU axes: {raw}");
-                [v[0], v[1], v[2]]
-            }
-            None => {
-                warn!("PIMAX_CTRL_IMU_AXES={raw}: want e.g. -x,y,-z; using raw axes");
-                [(0, 1.0), (1, 1.0), (2, 1.0)]
-            }
-        }
-    });
-    map.map(|(i, s)| v[i] * s)
 }
 
 /// A sample without a measurement: all three gyro axes at the same large negative value (the placeholder a
@@ -305,7 +266,7 @@ impl OnReport for HmdStatus {
             && let Some(slam) = tracking.slam.get()
         {
             for sample in self.imu {
-                let timestamp_ns = host_ns + (sample.timestamp_us as i64 * imu_ts_scale()) - device_ns;
+                let timestamp_ns = host_ns + (sample.timestamp_us as i64 * 1000) - device_ns;
                 // A sample from the future would make every later one "older than last" for SLAM.
                 if timestamp_ns > now_ns() + 20_000_000 {
                     warn!("dropping HMD IMU sample {} ms in the future", (timestamp_ns - now_ns()) / 1_000_000);
@@ -418,8 +379,8 @@ impl OnReport for ControllerStatus {
                 constellation.push_controller_imu(
                     hand,
                     sample_ns,
-                    controller_axes(sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2)),
-                    controller_axes(sample.gyro.map(|dps| dps.to_radians() as f64)),
+                    sample.accel.map(|g| g as f64 * MATH_GRAVITY_M_S2),
+                    sample.gyro.map(|dps| dps.to_radians() as f64),
                 );
             }
         }

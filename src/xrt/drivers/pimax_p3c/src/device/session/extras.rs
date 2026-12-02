@@ -26,9 +26,6 @@ impl<const ID: u8> Query for VisionRaw<ID> {
     }
 }
 
-/// The Vision bring-up sequence the eye-tracking chip needs: without it the EyeChip enumerates and streams, but
-/// its eye cameras/illuminators stay idle and every gaze column is constant.  Panel, level, named-parameter and licence
-/// commands are deliberately left out.
 /// `PIMAX_IPD_MM` (58..72): move the lens motors to this IPD at start-up (command 0x5C, opt 0x05 Vision).
 /// Unset: lenses stay where they are.
 pub(super) fn apply_ipd(cmd: &CommandDevice) {
@@ -43,19 +40,15 @@ pub(super) fn apply_ipd(cmd: &CommandDevice) {
     }
 }
 
+/// The Vision bring-up sequence the eye-tracking chip needs: without it the EyeChip enumerates and streams, but
+/// its eye cameras/illuminators stay idle and every gaze column is constant.  Panel, level, named-parameter and licence
+/// commands are deliberately left out.
 pub(super) fn activate_eye_tracker(cmd: &CommandDevice) -> Result<(), Error> {
     if !crate::util::option_bool("PIMAX_EYE_TRACKING", true) {
         info!("eye tracking disabled (PIMAX_EYE_TRACKING=0): no Vision bring-up");
         return Ok(());
     }
-    // Diagnostic: PIMAX_EYE_BRINGUP=0 skips the replayed Vision sequence (only CmdEyeTrackEnable is sent).
-    let replay = if crate::util::option_bool("PIMAX_EYE_BRINGUP", true) {
-        true
-    } else {
-        info!("PIMAX_EYE_BRINGUP=0: skipping the replayed Vision bring-up sequence");
-        false
-    };
-    for r in if !replay { vec![] } else { vec![
+    for r in [
         cmd.query(&VisionRaw::<0x3A>(&[0x03])),
         cmd.query(&VisionRaw::<0x3A>(&[0x01])),
         cmd.query(&VisionRaw::<0x3A>(&[0x00])),
@@ -64,7 +57,7 @@ pub(super) fn activate_eye_tracker(cmd: &CommandDevice) -> Result<(), Error> {
         cmd.query(&VisionRaw::<0x1B>(&[0x01])),
         cmd.query(&VisionRaw::<0x5B>(&[0x02, 0x02])),
         cmd.query(&VisionRaw::<0x5A>(&[0x00])),
-    ] } {
+    ] {
         if let Err(e) = r {
             warn!("eye tracking bring-up command failed: {e}");
         }

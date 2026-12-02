@@ -139,14 +139,7 @@ pub unsafe extern "C" fn pimax_get_view_poses(
     for (i, pose) in poses.iter_mut().enumerate().take(2) {
         // Rotation about +y: positive turns the left eye's forward vector (-z) towards -x.
         let outwards = if i == 0 { 1. } else { -1. };
-        // PIMAX_CANT_SCALE (percent, default 100, live) scales the outward view rotation: 0 = no cant, -100 = reversed.
-        let cant = crate::live::get_num("PIMAX_CANT_SCALE", 100) as f32 / 100.;
-        let (sin, cos) = (me.config.render.eyes[0]
-            .fov_fix_degree
-            .to_radians()
-            * cant
-            / 2.)
-            .sin_cos();
+        let (sin, cos) = (me.config.render.eyes[0].fov_fix_degree.to_radians() / 2.).sin_cos();
         pose.orientation = xrt_quat {
             x: 0.,
             y: outwards * sin,

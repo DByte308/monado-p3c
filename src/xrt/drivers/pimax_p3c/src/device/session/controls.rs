@@ -118,9 +118,8 @@ pub(super) struct Controls {
 
 impl Controls {
     pub(super) fn new(upscale_supported: bool) -> Self {
-        // The eye-tracking bring-up sequence (extras.rs) switches upscaling off unless it was skipped.
-        let upscale_off_at_start = crate::util::option_bool("PIMAX_EYE_TRACKING", true)
-            && crate::util::option_bool("PIMAX_EYE_BRINGUP", true);
+        // The eye-tracking bring-up sequence (extras.rs) switches upscaling off when active.
+        let upscale_off_at_start = crate::util::option_bool("PIMAX_EYE_TRACKING", true);
         // Startup apply_ipd() already sent the initial env value if valid; seed it so we don't re-send on tick 0.
         let initial_ipd = std::env::var(IPD_ENV).ok().as_deref().and_then(parse_ipd);
         Self {

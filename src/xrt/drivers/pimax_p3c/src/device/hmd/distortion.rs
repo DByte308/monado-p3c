@@ -240,14 +240,6 @@ pub unsafe extern "C" fn pimax_compute_distortion(
         return xrt_result::XRT_ERROR_INPUT_UNSUPPORTED;
     }
 
-    // Diagnostic: PIMAX_BLANK_EYE=0|1 blacks out that view (uv outside the image: culled by SteamVR, border colour in
-    // Monado). Tells which physical eye each viewport reaches; the stereo bug could be a swapped eye assignment.
-    if crate::util::option_num("PIMAX_BLANK_EYE", -1) == view as i64 {
-        let off = xrt_vec2 { x: -1., y: -1. };
-        unsafe { *out = xrt_uv_triplet { r: off, g: off, b: off } };
-        return xrt_result::XRT_SUCCESS;
-    }
-
     let config = unsafe { &(*(xdev as *mut PimaxHmd)).config };
     let fov = view_fov(config, view as usize);
 

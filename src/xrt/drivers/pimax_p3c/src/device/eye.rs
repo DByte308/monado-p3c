@@ -142,7 +142,7 @@ impl EyeTracker {
         let mut stats_at = Instant::now();
         let result = loop {
             if stats_at.elapsed() > Duration::from_secs(5) {
-                info!(
+                debug!(
                     "eye tracking: 5 s: combined {ok_gaze}/{n_gaze} usable (last state {last_state:?}), per-eye {ok_eyes}/{n_eyes}, gaze out {n_out}"
                 );
                 (n_gaze, n_eyes, ok_gaze, ok_eyes, n_out) = (0, 0, 0, 0, 0);

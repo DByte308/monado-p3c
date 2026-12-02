@@ -167,13 +167,12 @@ unsafe extern "C" fn get_tracked_pose(
     let diag = &crate::device::session::status::CONTROLLER_DIAG[me.hand as usize];
     diag.pose_queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // Nothing valid until the tracker has seen the controller; apps show it hidden.
-    let relation = me
+    let mut relation = me
         .tracking
         .constellation
         .get()
         .and_then(|c| c.get_pose(me.hand, at_ns))
         .unwrap_or_default();
-    let mut relation = relation;
     if relation.relation_flags.0 != 0 {
         diag.pose_valid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let grip = matches!(

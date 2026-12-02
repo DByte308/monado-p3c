@@ -36,12 +36,6 @@ impl LedModel {
                 file.leds.len()
             ));
         }
-        if file.imu_to_device.len() != 16 {
-            return Err(format!(
-                "imu_to_device has {} values, want 16",
-                file.imu_to_device.len()
-            ));
-        }
         // The file is row-major while `xrt_matrix_4x4` is column-major.
         let column_major = std::array::from_fn(|i| file.imu_to_device[(i % 4) * 4 + i / 4]);
         // `imu_to_device` maps IMU coordinates into the LED-model frame, as its name says. The tracker needs the
