@@ -1,4 +1,4 @@
-//! Eye tracking: Tobii "VR4" EyeChip (USB 2104:0220) speaking Tobii TTP over bulk endpoints.
+//! Eye tracking: Tobii EyeChip (USB 2104:0220 VR4 / 2104:0561 XR5) speaking Tobii TTP over bulk endpoints.
 //!
 //! The headset powers the chip and starts its cameras/illuminators through the vendor HID commands in
 //! `session::extras` (CmdEyeTrackEnable + the Vision "opt 05" bring-up).  This module only reads the chip:
@@ -27,6 +27,93 @@ const HELLO: [u8; 47] = [
 ];
 /// A sample older than this is reported as "no gaze".
 const STALE: Duration = Duration::from_millis(250);
+
+/// Saccade-preserving jitter deadzone + exponential low-pass filter run inside the monotonic 120 Hz USB reader.
+/// Defaults match Pimax Play's `pi_server` config (`enable_eye_tracking_low_pass_filter = 1`,
+/// `eye_tracking_low_pass_alpha = 0.35`, `eye_tracking_jitter_deadzone = 0.005`), with fast saccades (>= ~5 deg)
+/// passing straight through.
+struct GazeFilter {
+    enabled: bool,
+    alpha: f32,
+    deadzone: f32,
+    prev: Option<([f32; 3], Instant)>,
+}
+
+impl GazeFilter {
+    fn new(enabled: bool, alpha: f32, deadzone: f32) -> Self {
+        Self {
+            enabled,
+            alpha: alpha.clamp(0.05, 1.0),
+            deadzone: deadzone.clamp(0.0, 0.1),
+            prev: None,
+        }
+    }
+
+    fn from_env() -> Self {
+        let enabled = crate::util::option_bool("PIMAX_EYE_FILTER", true);
+        let env_f32 = |k: &str, default: f32| {
+            std::env::var(k)
+                .ok()
+                .and_then(|s| s.trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(default)
+        };
+        let alpha = env_f32("PIMAX_EYE_FILTER_ALPHA", 0.35);
+        let deadzone = env_f32("PIMAX_EYE_FILTER_DEADZONE", 0.005);
+        info!("eye tracking: gaze filter={} (alpha={:.2}, deadzone={:.4})", if enabled { "on" } else { "off" }, alpha.clamp(0.05, 1.0), deadzone.clamp(0.0, 0.1));
+        Self::new(enabled, alpha, deadzone)
+    }
+
+    fn update(&mut self, dir: [f32; 3], now: Instant) -> [f32; 3] {
+        if !self.enabled || !dir.iter().all(|v| v.is_finite()) {
+            self.prev = None;
+            return dir;
+        }
+        let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+        if len < 1e-6 {
+            self.prev = None;
+            return dir;
+        }
+        let dir = [dir[0] / len, dir[1] / len, dir[2] / len];
+
+        let Some((prev, last_at)) = self.prev else {
+            self.prev = Some((dir, now));
+            return dir;
+        };
+        if now.saturating_duration_since(last_at) > Duration::from_millis(100) {
+            self.prev = Some((dir, now));
+            return dir;
+        }
+
+        let dx = dir[0] - prev[0];
+        let dy = dir[1] - prev[1];
+        let dz = dir[2] - prev[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        if dist <= self.deadzone {
+            self.prev = Some((prev, now));
+            return prev;
+        }
+        // Pass fast saccades (~5 deg = 0.087 rad chord) straight through without lag.
+        if dist >= 0.087 {
+            self.prev = Some((dir, now));
+            return dir;
+        }
+
+        let mut out = [
+            prev[0] + self.alpha * dx,
+            prev[1] + self.alpha * dy,
+            prev[2] + self.alpha * dz,
+        ];
+        let olen = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt();
+        if olen > 1e-6 {
+            out = [out[0] / olen, out[1] / olen, out[2] / olen];
+        } else {
+            out = dir;
+        }
+        self.prev = Some((out, now));
+        out
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Gaze {
@@ -137,6 +224,7 @@ impl EyeTracker {
         let sub2 = stream_payload(STREAM_EYES);
         request(h, &mut seq, &mut pending, OP_SUBSCRIBE, &sub2)?;
         info!("eye tracking: streaming gaze from EyeChip");
+        let mut gaze_filter = GazeFilter::from_env();
         let mut last_ok = Instant::now();
         let mut combined: Option<([f32; 3], Instant)> = None;
         let mut eyes: [Option<[f32; 3]>; 2] = [None, None];
@@ -175,7 +263,8 @@ impl EyeTracker {
                     // Prefer the combined gaze; else the mean of whichever eyes the chip tracks right now.
                     let dir = combined.filter(|(_, t)| t.elapsed() < Duration::from_millis(60)).map(|(d, _)| d).or_else(|| mean_dir(&eyes));
                     n_out += dir.is_some() as u32;
-                    *self.latest.lock().unwrap() = dir.map(|dir| Gaze { dir, at: Instant::now() });
+                    let now = Instant::now();
+                    *self.latest.lock().unwrap() = dir.map(|dir| Gaze { dir: gaze_filter.update(dir, now), at: now });
                 }
                 Ok(_) => {
                     if last_ok.elapsed() > Duration::from_secs(3) {
@@ -531,4 +620,42 @@ fn feature(xdev: *mut xrt_device, ty: xrt_device_feature_type, on: bool) -> xrt_
 unsafe extern "C" fn eye_destroy(xdev: *mut xrt_device) {
     // The HMD shares the tracker and shuts it down; the thread only holds a clone.
     drop(unsafe { Box::from_raw(xdev as *mut EyeDevice) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(x: f32, y: f32) -> [f32; 3] {
+        let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+        [x, y, z]
+    }
+
+    #[test]
+    fn gaze_filter_deadzone_lowpass_saccade_and_gap() {
+        let t0 = Instant::now();
+        let mut f = GazeFilter::new(true, 0.35, 0.005);
+        let d0 = unit(0.0, 0.0);
+        assert_eq!(f.update(d0, t0), d0);
+
+        // Micro-jitter <= 0.005 holds steady.
+        let t1 = t0 + Duration::from_millis(8);
+        assert_eq!(f.update(unit(0.003, 0.002), t1), d0);
+
+        // Medium move above deadzone blends with alpha 0.35.
+        let t2 = t1 + Duration::from_millis(8);
+        let d_med = unit(0.03, 0.0);
+        let out_med = f.update(d_med, t2);
+        assert!(out_med[0] > 0.009 && out_med[0] < 0.015);
+
+        // Large saccade (>= 0.087) snaps immediately.
+        let t3 = t2 + Duration::from_millis(8);
+        let d_sac = unit(0.25, 0.0);
+        assert_eq!(f.update(d_sac, t3), d_sac);
+
+        // Gap > 100 ms resets directly onto the new sample.
+        let t4 = t3 + Duration::from_millis(150);
+        let d_post = unit(-0.02, 0.0);
+        assert_eq!(f.update(d_post, t4), d_post);
+    }
 }
