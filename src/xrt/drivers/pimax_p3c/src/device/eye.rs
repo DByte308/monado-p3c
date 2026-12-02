@@ -12,7 +12,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const VID: u16 = 0x2104;
-const PID: u16 = 0x0220;
+/// Crystal Super (`0x0220`) and Dream Air SE (`0x0561`).
+const PIDS: &[u16] = &[0x0220, 0x0561];
 const EP_IN: u8 = 0x83;
 const EP_OUT: u8 = 0x05;
 const STREAM_GAZE: u16 = 1289;
@@ -98,8 +99,9 @@ impl EyeTracker {
                 continue;
             }
             match open_chip(&ctx) {
-                Some(h) => {
+                Some((h, pid)) => {
                     warned = false;
+                    info!("eye tracking: opened EyeChip {VID:04x}:{pid:04x}");
                     if let Err(e) = self.stream(&h) {
                         warn!("eye tracking: stream ended: {e}");
                     }
@@ -107,7 +109,9 @@ impl EyeTracker {
                 }
                 None => {
                     if !warned {
-                        warn!("eye tracking: EyeChip {VID:04x}:{PID:04x} not found or not accessible (udev rule?), retrying");
+                        warn!(
+                            "eye tracking: Tobii EyeChip ({VID:04x}:0220 / {VID:04x}:0561) not found or not accessible (udev rule?), retrying"
+                        );
                         warned = true;
                     }
                 }
@@ -189,11 +193,34 @@ impl EyeTracker {
     }
 }
 
-fn open_chip(ctx: &Context) -> Option<DeviceHandle<Context>> {
-    let h = ctx.open_device_with_vid_pid(VID, PID)?;
-    let _ = h.set_auto_detach_kernel_driver(true);
-    h.claim_interface(0).ok()?;
-    Some(h)
+fn open_chip(ctx: &Context) -> Option<(DeviceHandle<Context>, u16)> {
+    for &pid in PIDS {
+        if let Some(h) = ctx.open_device_with_vid_pid(VID, pid) {
+            let _ = h.set_auto_detach_kernel_driver(true);
+            if h.claim_interface(0).is_ok() {
+                return Some((h, pid));
+            }
+        }
+    }
+    let list = ctx.devices().ok()?;
+    for dev in list.iter() {
+        let Ok(desc) = dev.device_descriptor() else { continue };
+        if desc.vendor_id() != VID {
+            continue;
+        }
+        let Ok(h) = dev.open() else { continue };
+        let is_eyechip = h
+            .read_product_string_ascii(&desc)
+            .is_ok_and(|s| s.to_ascii_lowercase().contains("eyechip"));
+        if !is_eyechip {
+            continue;
+        }
+        let _ = h.set_auto_detach_kernel_driver(true);
+        if h.claim_interface(0).is_ok() {
+            return Some((h, desc.product_id()));
+        }
+    }
+    None
 }
 
 fn stream_payload(sid: u16) -> [u8; 20] {
