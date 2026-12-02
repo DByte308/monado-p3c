@@ -73,6 +73,12 @@ DEBUG_GET_ONCE_NUM_OPTION(constellation_prior_gate_startup_s, "CONSTELLATION_PRI
 // Upstream defaults (5 m/s, 2*pi rad/s) drop fast wrist flicks (e.g. Beat Saber swings).
 DEBUG_GET_ONCE_NUM_OPTION(constellation_fast_shake_m_s, "CONSTELLATION_FAST_SHAKE_M_S", 12)
 DEBUG_GET_ONCE_NUM_OPTION(constellation_fast_shake_rad_s, "CONSTELLATION_FAST_SHAKE_RAD_S", 18)
+// Cross-camera same-exposure pose seeding & stereo 2-LED rescue: when another camera in the same mosaic
+// solves a device in the same exposure (< 1 ms, matching SensorFusion::kKeyframeGroupingToleranceNs), project
+// that world pose into this camera to match >= 2 LEDs and feed them into the shared SensorFusion keyframe.
+DEBUG_GET_ONCE_BOOL_OPTION(constellation_multicam_seed, "CONSTELLATION_MULTICAM_SEED", true)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_multicam_min_blobs, "CONSTELLATION_MULTICAM_MIN_BLOBS", 2)
+DEBUG_GET_ONCE_NUM_OPTION(constellation_multicam_max_reproj_px, "CONSTELLATION_MULTICAM_MAX_REPROJ_PX", 6)
 
 // Unconditionally present to allow warning that the feature is not enabled.
 DEBUG_GET_ONCE_BOOL_OPTION(constellation_tracker_enable_rerun, "CONSTELLATION_TRACKER_RERUN_ENABLE", false)
@@ -627,6 +633,89 @@ Camera::tryDeviceBlobRecovery(Device *device,
 	return false;
 }
 
+bool
+Camera::tryCrossCameraSeed(Device *device,
+                           CameraSample &sample,
+                           DeviceState &device_state,
+                           const std::optional<xrt_pose> &Tcv_cam_world,
+                           CameraMosaic *mosaic)
+{
+	if (!debug_get_bool_option_constellation_multicam_seed() || mosaic == nullptr || !Tcv_cam_world.has_value() ||
+	    sample.blob_count == 0 || device->id < 0 ||
+	    (size_t)device->id >= mosaic->last_exposure_solves.size()) {
+		return false;
+	}
+
+	CameraMosaic::ExposureDeviceSolve seed{};
+	{
+		std::unique_lock<os::Mutex> lock(mosaic->exposure_solves_lock);
+		seed = mosaic->last_exposure_solves[(size_t)device->id];
+	}
+
+	constexpr int64_t kSameExposureTolNs = U_TIME_1MS_IN_NS;
+	if (!seed.valid || seed.camera_index == this->index ||
+	    std::abs(sample.timestamp_ns - seed.timestamp_ns) >= kSameExposureTolNs) {
+		return false;
+	}
+
+	xrt_pose Tcv_world_device;
+	math_pose_convert_from_opencv(&seed.Txr_world_device, &Tcv_world_device);
+
+	xrt_pose Tcv_cam_device;
+	math_pose_transform(&Tcv_cam_world.value(), &Tcv_world_device, &Tcv_cam_device);
+
+	pose_metrics_blob_match_info blob_match_info{};
+	if (!pose_metrics_match_pose_to_blobs(          //
+	        &Tcv_cam_device,                        //
+	        sample.blobs,                           //
+	        sample.blob_count,                      //
+	        &device->params.led_model,              //
+	        device->id,                             //
+	        sample.device_ids_by_distance.data(),   //
+	        &this->model,                           //
+	        &blob_match_info)) {                    //
+		return false;
+	}
+
+	uint32_t unique_matched_leds = 0;
+	for (int i = 0; i < blob_match_info.num_visible_leds; i++) {
+		if (blob_match_info.visible_leds[i].matched_blob != nullptr) {
+			unique_matched_leds++;
+		}
+	}
+
+	const uint32_t min_blobs =
+	    (uint32_t)std::max<int64_t>(2, debug_get_num_option_constellation_multicam_min_blobs());
+	if (blob_match_info.matched_blobs < min_blobs || unique_matched_leds < min_blobs) {
+		return false;
+	}
+
+	const double max_reproj_px =
+	    (double)std::max<int64_t>(1, debug_get_num_option_constellation_multicam_max_reproj_px());
+	const double rms_px = std::sqrt(blob_match_info.reprojection_error / blob_match_info.matched_blobs);
+	if (!std::isfinite(rms_px) || rms_px > max_reproj_px) {
+		return false;
+	}
+
+	pose_metrics score{};
+	score.matched_blobs = blob_match_info.matched_blobs;
+	score.unmatched_blobs = blob_match_info.unmatched_blobs;
+	score.visible_leds = blob_match_info.num_visible_leds;
+	score.reprojection_error = blob_match_info.reprojection_error;
+	score.match_flags = static_cast<enum pose_match_flags>(
+	    POSE_MATCH_GOOD | (blob_match_info.degenerate_solution ? POSE_MATCH_DEGENERATE : 0) |
+	    (blob_match_info.all_led_ids_matched ? POSE_MATCH_LED_IDS : 0));
+
+	return this->pushPose(                             //
+	    sample,                                        //
+	    device_state,                                  //
+	    device,                                        //
+	    score,                                         //
+	    Tcv_cam_device,                                //
+	    blob_match_info.matched_blobs < 4,             // was_optimized
+	    true);                                         // from_multicam_seed
+}
+
 void
 Camera::handleStepComplete(CameraSample &sample)
 {
@@ -722,6 +811,13 @@ Camera::processSampleSlow(CameraSample &sample)
 	std::shared_lock lock(tracker->device_lock);
 
 	auto Txr_world_cam = sample.Txr_world_cam;
+	std::optional<xrt_pose> Tcv_cam_world = std::nullopt;
+	if (Txr_world_cam.has_value()) {
+		xrt_pose Tcv_world_cam;
+		math_pose_convert_from_opencv(&Txr_world_cam.value(), &Tcv_world_cam);
+		Tcv_cam_world.emplace();
+		math_pose_invert(&Tcv_world_cam, &Tcv_cam_world.value());
+	}
 
 	// Borrowed pointers, only valid while we hold the device lock taken above.
 	std::array<Device *, XRT_CONSTELLATION_MAX_DEVICES> devices{};
@@ -842,6 +938,13 @@ Camera::processSampleSlow(CameraSample &sample)
 					search_flags =
 					    (correspondence_search_flags)(search_flags | CS_FLAG_MATCH_GRAVITY);
 				}
+			}
+
+			if (this->tryCrossCameraSeed(device, sample, device_state, Tcv_cam_world, mosaic.get())) {
+				CT_DEBUG(tracker, "Camera %p slow processing for device %d succeeded via cross-camera seed",
+				         (void *)this, device->id);
+				device_state.needs_slow_processing = false;
+				continue;
 			}
 
 			pose_metrics score;
@@ -1079,6 +1182,11 @@ Camera::processSampleFast(CameraSample &sample)
 		                        Tcv_cam_device_predicted, //
 		                        Tcv_cam_device_last_known.value())) {
 			CT_DEBUG(tracker, "Fast processing for device %d succeeded with last known pose", device->id);
+			continue; // try the next device, we found a pose!
+		}
+
+		if (this->tryCrossCameraSeed(device, sample, device_state, Tcv_cam_world, mosaic.get())) {
+			CT_DEBUG(tracker, "Fast processing for device %d succeeded with cross-camera seed", device->id);
 			continue; // try the next device, we found a pose!
 		}
 
@@ -1552,7 +1660,8 @@ Camera::pushPose(CameraSample &camera_sample,
                  Device *device,
                  pose_metrics &score,
                  const xrt_pose &Tcv_cam_device_initial,
-                 bool was_optimized)
+                 bool was_optimized,
+                 bool from_multicam_seed)
 {
 	// We should never find two poses for the same device in a single frame
 	assert(device_state.found_pose.has_value() == false);
@@ -1616,7 +1725,14 @@ Camera::pushPose(CameraSample &camera_sample,
 
 	// Only do an optimization if we haven't already optimized, or we marked new blobs.
 	// This prevents us from optimizing a pose multiple times in a single frame.
-	if (!was_optimized || num_blobs_for_device(camera_sample, device->id) > blobs_marked_before_update) {
+	// Skip single-camera 6-DoF PnP for underdetermined (< 4 blob) cross-camera stereo rescues.
+	const bool skip_single_cam_opt = from_multicam_seed && blob_match_info.matched_blobs < 4;
+	if (skip_single_cam_opt && num_blobs_for_device(camera_sample, device->id) < 2) {
+		restore_rejected_blobs();
+		return false;
+	}
+	if (!skip_single_cam_opt &&
+	    (!was_optimized || num_blobs_for_device(camera_sample, device->id) > blobs_marked_before_update)) {
 		// Try to optimize the pose again, unmarking outliers
 		xrt_pose Tcv_cam_device_optimized;
 		bool success = optimizePose(   //
@@ -1811,21 +1927,46 @@ Camera::pushPose(CameraSample &camera_sample,
 	// Push the sample now that the data is filled out.
 	t_constellation_tracker_device_push_sample(device->device, &sample);
 
+	const bool keep_full_last_known = !(from_multicam_seed && score.matched_blobs < 4);
 	if (Txr_world_device.has_value()) {
-		std::unique_lock<os::Mutex> lock(device->data_lock);
+		{
+			std::unique_lock<os::Mutex> lock(device->data_lock);
 
-		// If we already found a pose in the future, then don't mark blobs, since the device has definitely
-		// moved.
-		if (!device->locked_data.last_known_pose.has_value() ||
-		    device->locked_data.last_known_pose->timestamp_ns <= camera_sample.timestamp_ns) {
-			// Call back to the blobwatch to update the blobs for this device. Done after pose optimization
-			// since the RANSAC process will unlabel any outliers.
-			auto tbo = camera_sample.toBlobObservation();
-			t_blobwatch_mark_blob_device(camera_sample.source, &tbo, device->id);
+			// If we already found a pose in the future, then don't mark blobs, since the device has definitely
+			// moved.
+			if (!device->locked_data.last_known_pose.has_value() ||
+			    device->locked_data.last_known_pose->timestamp_ns <= camera_sample.timestamp_ns) {
+				// Call back to the blobwatch to update the blobs for this device. Done after pose
+				// optimization since the RANSAC process will unlabel any outliers.
+				auto tbo = camera_sample.toBlobObservation();
+				t_blobwatch_mark_blob_device(camera_sample.source, &tbo, device->id);
+			}
+
+			if (keep_full_last_known) {
+				device->locked_data.last_known_pose =
+				    DeviceLastPose(Txr_world_device.value(), camera_sample.timestamp_ns);
+			}
 		}
 
-		device->locked_data.last_known_pose =
-		    DeviceLastPose(Txr_world_device.value(), camera_sample.timestamp_ns);
+		// Record full-pose solves in the mosaic's same-exposure cache so sibling cameras seeing only
+		// 2-3 LEDs can feed stereo observations into the shared SensorFusion keyframe.
+		if (!from_multicam_seed && score.matched_blobs >= 3 && device->id >= 0 &&
+		    (size_t)device->id < mosaic->last_exposure_solves.size()) {
+			constexpr int64_t kSameExposureTolNs = U_TIME_1MS_IN_NS;
+			std::unique_lock<os::Mutex> lock(mosaic->exposure_solves_lock);
+			CameraMosaic::ExposureDeviceSolve &slot = mosaic->last_exposure_solves[(size_t)device->id];
+			const bool newer = !slot.valid || camera_sample.timestamp_ns > slot.timestamp_ns;
+			const bool same_exp_more_blobs =
+			    slot.valid && std::abs(camera_sample.timestamp_ns - slot.timestamp_ns) < kSameExposureTolNs &&
+			    score.matched_blobs > slot.matched_blobs;
+			if (newer || same_exp_more_blobs) {
+				slot.timestamp_ns = camera_sample.timestamp_ns;
+				slot.camera_index = this->index;
+				slot.matched_blobs = score.matched_blobs;
+				slot.Txr_world_device = Txr_world_device.value();
+				slot.valid = true;
+			}
+		}
 	}
 
 	CT_DEBUG(tracker, "Found pose for device %d", device->id);

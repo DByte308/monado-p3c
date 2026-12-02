@@ -311,6 +311,13 @@ public: // Methods (t_constellation_tracker.cpp)
 	                      DeviceState &device_state,
 	                      const std::optional<xrt_space_relation> &Tcv_cam_device_prior);
 
+	bool
+	tryCrossCameraSeed(Device *device,
+	                   CameraSample &sample,
+	                   DeviceState &device_state,
+	                   const std::optional<xrt_pose> &Tcv_cam_world,
+	                   CameraMosaic *mosaic);
+
 	//! Handles a single step (fast,slow) being complete
 	void
 	handleStepComplete(CameraSample &sample);
@@ -333,7 +340,8 @@ public: // Methods (t_constellation_tracker.cpp)
 	         Device *device,
 	         pose_metrics &score,
 	         const xrt_pose &Tcv_cam_device,
-	         bool was_optimized);
+	         bool was_optimized,
+	         bool from_multicam_seed = false);
 
 public: // Methods (constellation_debug_scribble.cpp)
 	void
@@ -350,6 +358,19 @@ public: // Fields
 	t_constellation_tracker_tracking_source *tracking_origin;
 
 	double world_gravity_m_s2;
+
+	struct ExposureDeviceSolve
+	{
+		timepoint_ns timestamp_ns{0};
+		uint32_t camera_index{0};
+		uint32_t matched_blobs{0};
+		xrt_pose Txr_world_device XRT_POSE_IDENTITY;
+		bool valid{false};
+	};
+
+	//! Leaf-lock protected cache of the latest accepted solve per device in this mosaic.
+	mutable os::Mutex exposure_solves_lock;
+	std::array<ExposureDeviceSolve, XRT_CONSTELLATION_MAX_DEVICES> last_exposure_solves{};
 
 public: // Methods
 	CameraMosaic(ConstellationTracker *tracker,
