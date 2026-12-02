@@ -26,12 +26,12 @@ pub fn fov_scale() -> f32 {
     })
 }
 
-/// `XRT_FOVEATION_INSET_DEG` (10..90, default 40): full width/height of the foveal inset. Shared with the OpenXR
+/// `XRT_FOVEATION_INSET_DEG` (10..90, default 25): full width/height of the foveal inset. Shared with the OpenXR
 /// state tracker, which sizes the inset images from the angles this returns.
 fn inset_half_fov_rad() -> f32 {
     static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        let deg = crate::util::option_num("XRT_FOVEATION_INSET_DEG", 40).clamp(10, 90);
+        let deg = crate::util::option_num("XRT_FOVEATION_INSET_DEG", 25).clamp(10, 90);
         info!("foveal inset {deg} deg");
         (deg as f32 / 2.0).to_radians()
     })
