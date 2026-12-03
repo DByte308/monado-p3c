@@ -23,6 +23,15 @@ pub(super) struct ControllerReport {
 
 pub(super) struct ControllerReportStream(pub(super) ControllerStatusStream);
 
+/// `PIMAX_CTRL_LOG=1`: log the controller's raw input bytes when they change, and every haptic request. Off by
+/// default. This is the only way to tell a firmware layout difference from a dead capacitive sensor.
+pub fn input_log() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| crate::util::option_bool("PIMAX_CTRL_LOG", false))
+}
+
+static LAST_INPUT: [AtomicU64; 2] = [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)];
+
 impl StatusStream<ControllerReport> for ControllerReportStream {
     fn hid(&self) -> &dyn HidTransport {
         self.0.hid()
@@ -31,6 +40,31 @@ impl StatusStream<ControllerReport> for ControllerReportStream {
     fn parse(&self, report: &[u8]) -> Option<ControllerReport> {
         let status = self.0.parse(report)?;
         let battery_percent = report.get(46).copied().filter(|&b| b <= 100);
+        if input_log() {
+            let slot = match status.device {
+                PimaxSubDevice::ControllerLeft => 0,
+                PimaxSubDevice::ControllerRight => 1,
+                _ => usize::MAX,
+            };
+            if slot < 2 && report.len() >= 56 {
+                let mut window = [0u8; 8];
+                window.copy_from_slice(&report[48..56]);
+                if LAST_INPUT[slot].swap(u64::from_le_bytes(window), Ordering::Relaxed)
+                    != u64::from_le_bytes(window)
+                {
+                    let hex: Vec<String> = report[40..56].iter().map(|b| format!("{b:02x}")).collect();
+                    info!(
+                        "{} controller input 40..56: {} (touch 0x{:02x}, buttons 0x{:02x}, trigger {:.2}, grip {:.2})",
+                        if slot == 0 { "left" } else { "right" },
+                        hex.join(" "),
+                        report[49],
+                        report[47],
+                        status.trigger,
+                        status.grip
+                    );
+                }
+            }
+        }
         Some(ControllerReport { status, battery_percent })
     }
 }

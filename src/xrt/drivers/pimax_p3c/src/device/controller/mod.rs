@@ -156,6 +156,15 @@ unsafe extern "C" fn set_output(
         amplitude: vibration.amplitude,
         duration_ms: (vibration.duration_ns / 1_000_000) as u16,
     };
+    if crate::device::session::status::input_log() {
+        info!(
+            "{} controller haptic: amplitude {:.3} duration {} ms ({} ns)",
+            if me.hand == Hand::Left { "left" } else { "right" },
+            vibration.amplitude,
+            controller_frame.duration_ms,
+            vibration.duration_ns
+        );
+    }
     me.tracking.queue_haptic_frame(controller_frame);
     xrt_result::XRT_SUCCESS
 }
