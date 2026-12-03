@@ -183,6 +183,45 @@ maxDeadReckonSeconds()
 	return v;
 }
 
+/*!
+ * Time constant, in seconds, with which the IMU velocity is damped once the optical fix has gone stale. Instead of
+ * freezing the position at CONSTELLATION_MAX_DEAD_RECKON_S, the dead reckon coasts to a stop: the hand keeps moving
+ * for a fraction of a second, decelerating, and a re-acquisition only has to correct the small distance actually
+ * travelled. 0 restores the hard freeze. Override with CONSTELLATION_DEAD_RECKON_DAMP_S.
+ */
+static double
+deadReckonDampSeconds()
+{
+	static const double v = [] {
+		const char *e = getenv("CONSTELLATION_DEAD_RECKON_DAMP_S");
+		if (e == nullptr) {
+			return 0.35;
+		}
+		double d = atof(e);
+		return d >= 0.0 ? d : 0.35;
+	}();
+	return v;
+}
+
+/*!
+ * How far a damped dead reckon may coast from where the optical fix went stale, in metres. Damping alone bounds the
+ * velocity, not the distance: a controller thrown at 5 m/s would still travel `5 * tau` before stopping. Override
+ * with CONSTELLATION_DEAD_RECKON_MAX_CM.
+ */
+static double
+deadReckonMaxCoastMeters()
+{
+	static const double v = [] {
+		const char *e = getenv("CONSTELLATION_DEAD_RECKON_MAX_CM");
+		if (e == nullptr) {
+			return 0.25;
+		}
+		double d = atof(e);
+		return d > 0.0 ? d / 100.0 : 0.0; // 0 disables the clamp
+	}();
+	return v;
+}
+
 constexpr bool kOptimizeWorldGravity = false;
 
 /*!
@@ -1319,7 +1358,8 @@ integrateToTimestampHistory(const xrt_vec3_f64 &world_gravity,
 	Vector3d world_velocity = map_vec3_f64(inout_solve.world_velocity);
 	for (const auto &sample : imu_samples) {
 		const bool stale = time_ns_to_s(sample.timestamp_ns - optical_ns) > max_reckon_s;
-		const Vector3d held_position = T_world_device;
+		const double dt = time_ns_to_s(sample.timestamp_ns - pose_ns);
+		const Vector3d sample_start_position = T_world_device;
 		xrt_imu_sample calibrated_sample{};
 		integrateOnce(pose_ns,            //
 		              sample,             //
@@ -1341,9 +1381,36 @@ integrateToTimestampHistory(const xrt_vec3_f64 &world_gravity,
 		Q_world_model = (Q_world_imu * Q_model_imu.conjugate()).normalized();
 
 		if (stale) {
-			// No optical fix for too long: hold the position, keep only the gyro orientation.
-			T_world_device = held_position;
-			world_velocity = Vector3d::Zero();
+			// No optical fix for too long. Coast to a stop instead of freezing: the position and velocity have already
+			// been advanced for this sample, so damping the velocity here makes the next samples decelerate. The
+			// position is bounded to a small sphere around where the fix was lost, since damping bounds the velocity
+			// but a fast throw would still travel `v * tau` before stopping.
+			const double tau = deadReckonDampSeconds();
+			if (tau <= 0.0) {
+				T_world_device = sample_start_position;
+				world_velocity = Vector3d::Zero();
+			} else {
+				world_velocity *= exp(-dt / tau);
+				if (!inout_solve.stale_anchor) {
+					inout_solve.stale_anchor = xrt_vec3_f64{
+					    sample_start_position.x(),
+					    sample_start_position.y(),
+					    sample_start_position.z(),
+					};
+				}
+				const double max_coast_m = deadReckonMaxCoastMeters();
+				if (max_coast_m > 0.0) {
+					const Vector3d anchor = map_vec3_f64(*inout_solve.stale_anchor);
+					const Vector3d offset = T_world_device - anchor;
+					const double travelled = offset.norm();
+					if (travelled > max_coast_m) {
+						T_world_device = anchor + offset * (max_coast_m / travelled);
+						world_velocity = Vector3d::Zero();
+					}
+				}
+			}
+		} else {
+			inout_solve.stale_anchor.reset();
 		}
 
 		xrt_space_relation relation = {

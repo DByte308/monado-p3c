@@ -258,6 +258,12 @@ struct DeviceSolveState
 	 * @see PoseCovarianceIndex
 	 */
 	PoseCovarianceMatrix covariance = PoseCovarianceMatrix::Zero();
+
+	/*!
+	 * Position at which the optical fix went stale. While the dead reckon is damped, the position is bounded to a
+	 * small sphere around this point so a fast swing cannot throw the device across the room.
+	 */
+	std::optional<xrt_vec3_f64> stale_anchor{std::nullopt};
 };
 
 struct Device
