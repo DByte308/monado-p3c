@@ -10,9 +10,19 @@
 #include "math/m_api.h"
 #include "math/m_matrix_4x4_f64.h"
 
+#include "os/os_time.h"
+#include "util/u_json.h"
 #include "vk/vk_mini_helpers.h"
 
 #include "render/render_interface.h"
+
+#include <errno.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 
 
 /*
@@ -45,6 +55,146 @@ calc_dispatch_dims_1_view(const struct render_viewport_data views, uint32_t *out
 
 	*out_w = w;
 	*out_h = h;
+}
+
+struct render_post_param_desc
+{
+	const char *key;
+	float def;
+	float min;
+	float max;
+};
+
+static const struct render_post_param_desc k_post_params[6] = {
+    {"XRT_COMPOSITOR_COLOR_R", 1.0f, 0.5f, 1.5f},
+    {"XRT_COMPOSITOR_COLOR_G", 1.0f, 0.5f, 1.5f},
+    {"XRT_COMPOSITOR_COLOR_B", 1.0f, 0.5f, 1.5f},
+    {"XRT_COMPOSITOR_CONTRAST", 1.0f, 0.5f, 1.5f},
+    {"XRT_COMPOSITOR_SATURATION", 1.0f, 0.0f, 2.0f},
+    {"XRT_COMPOSITOR_SHARPNESS", 0.0f, 0.0f, 1.0f},
+};
+
+static float
+parse_clamped_float(const char *s, float fallback, float min_v, float max_v)
+{
+	if (s == NULL || s[0] == '\0') {
+		return fallback;
+	}
+	char *end = NULL;
+	errno = 0;
+	double v = strtod(s, &end);
+	if (errno != 0 || end == s || !isfinite(v)) {
+		return fallback;
+	}
+	float f = (float)v;
+	if (f < min_v) {
+		return min_v;
+	}
+	if (f > max_v) {
+		return max_v;
+	}
+	return f;
+}
+
+static void
+reload_live_post_settings(const char *path, const float env_vals[6], float active_vals[6])
+{
+	for (size_t i = 0; i < 6; ++i) {
+		active_vals[i] = env_vals[i];
+	}
+	if (path == NULL || path[0] == '\0') {
+		return;
+	}
+	FILE *fp = fopen(path, "rb");
+	if (fp == NULL) {
+		return;
+	}
+	char buf[65536];
+	size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+	bool at_eof = (feof(fp) != 0);
+	fclose(fp);
+	if (!at_eof && n == sizeof(buf) - 1) {
+		return;
+	}
+	buf[n] = '\0';
+
+	cJSON *root = cJSON_Parse(buf);
+	if (root == NULL) {
+		return;
+	}
+	for (size_t i = 0; i < 6; ++i) {
+		const struct render_post_param_desc *d = &k_post_params[i];
+		const cJSON *item = u_json_get(root, d->key);
+		if (item == NULL) {
+			continue;
+		}
+		if (cJSON_IsNull(item)) {
+			active_vals[i] = d->def;
+		} else if (cJSON_IsNumber(item) && isfinite(item->valuedouble)) {
+			float f = (float)item->valuedouble;
+			active_vals[i] = f < d->min ? d->min : (f > d->max ? d->max : f);
+		} else if (cJSON_IsString(item) && item->valuestring != NULL) {
+			active_vals[i] = parse_clamped_float(item->valuestring, active_vals[i], d->min, d->max);
+		}
+	}
+	cJSON_Delete(root);
+}
+
+static void
+render_post_process_fill_ubo(struct render_compute_distortion_ubo_data *data)
+{
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static bool initialized = false;
+	static float env_vals[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};
+	static float active_vals[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};
+	static char settings_path[1024] = {0};
+	static int64_t last_check_ns = -250000000LL;
+	static bool have_stat = false;
+	static time_t last_mtime_sec = 0;
+	static long last_mtime_nsec = 0;
+
+	pthread_mutex_lock(&lock);
+	if (!initialized) {
+		for (size_t i = 0; i < 6; ++i) {
+			const struct render_post_param_desc *d = &k_post_params[i];
+			env_vals[i] = parse_clamped_float(getenv(d->key), d->def, d->min, d->max);
+			active_vals[i] = env_vals[i];
+		}
+		const char *rt = getenv("XDG_RUNTIME_DIR");
+		if (rt != NULL && rt[0] != '\0') {
+			snprintf(settings_path, sizeof(settings_path), "%s/pimax-p3c/settings.json", rt);
+		}
+		initialized = true;
+	}
+
+	int64_t now_ns = os_monotonic_get_ns();
+	if (settings_path[0] != '\0' && (now_ns - last_check_ns) >= 250000000LL) {
+		last_check_ns = now_ns;
+		struct stat st;
+		if (stat(settings_path, &st) == 0) {
+			if (!have_stat || st.st_mtim.tv_sec != last_mtime_sec ||
+			    st.st_mtim.tv_nsec != last_mtime_nsec) {
+				have_stat = true;
+				last_mtime_sec = st.st_mtim.tv_sec;
+				last_mtime_nsec = st.st_mtim.tv_nsec;
+				reload_live_post_settings(settings_path, env_vals, active_vals);
+			}
+		} else if (have_stat) {
+			have_stat = false;
+			last_mtime_sec = 0;
+			last_mtime_nsec = 0;
+			reload_live_post_settings(NULL, env_vals, active_vals);
+		}
+	}
+
+	for (size_t i = 0; i < 4; ++i) {
+		data->color_gain_contrast[i] = active_vals[i];
+	}
+	data->sat_sharp_pad[0] = active_vals[4];
+	data->sat_sharp_pad[1] = active_vals[5];
+	data->sat_sharp_pad[2] = 0.0f;
+	data->sat_sharp_pad[3] = 0.0f;
+	pthread_mutex_unlock(&lock);
 }
 
 /*
@@ -303,6 +453,7 @@ dispatch_project_pipeline(struct render_compute *render,
 		data->views[i] = views[i];
 		data->post_transforms[i] = src_norm_rects[i];
 	}
+	render_post_process_fill_ubo(data);
 
 
 	/*

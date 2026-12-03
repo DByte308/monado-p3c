@@ -19,15 +19,29 @@ fn render_ipd_offset_m() -> f32 {
 /// `PIMAX_FOV_PERCENT` (50..100, default 100): selectable FOV levels. Scales the view tangents, so the image
 /// is cropped and the compositor fills the rest with black. The compositor scales the recommended render size by the
 /// same tangent ratio (view FOV vs distortion FOV), keeping the pixel density and saving GPU time.
-pub fn fov_scale() -> f32 {
+/// `PIMAX_FOV_H_PERCENT` and `PIMAX_FOV_V_PERCENT` (50..100) override horizontal and vertical FOV independently,
+/// falling back to `PIMAX_FOV_PERCENT` when unset.
+fn read_axis_fov_scale(axis_var: &str, label: &str) -> f32 {
+    let base = crate::util::option_num("PIMAX_FOV_PERCENT", 100);
+    let pct = crate::util::option_num(axis_var, base).clamp(50, 100);
+    if pct != 100 {
+        info!("{label} FOV level {pct} %");
+    }
+    pct as f32 / 100.0
+}
+
+pub fn fov_scale_h() -> f32 {
     static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *V.get_or_init(|| {
-        let pct = crate::util::option_num("PIMAX_FOV_PERCENT", 100).clamp(50, 100);
-        if pct != 100 {
-            info!("FOV level {pct} %");
-        }
-        pct as f32 / 100.0
-    })
+    *V.get_or_init(|| read_axis_fov_scale("PIMAX_FOV_H_PERCENT", "horizontal"))
+}
+
+pub fn fov_scale_v() -> f32 {
+    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| read_axis_fov_scale("PIMAX_FOV_V_PERCENT", "vertical"))
+}
+
+pub fn fov_scale() -> f32 {
+    fov_scale_h().min(fov_scale_v())
 }
 
 /// `XRT_FOVEATION_INSET_DEG` (10..90, default 25): full width/height of the foveal inset. Shared with the OpenXR
@@ -41,12 +55,16 @@ fn inset_half_fov_rad() -> f32 {
     })
 }
 
-fn scale_fov(f: &mut xrt_fov, k: f32) {
-    if k >= 1.0 {
-        return;
+fn scale_fov(f: &mut xrt_fov, kh: f32, kv: f32) {
+    if kh < 1.0 {
+        for a in [&mut f.angle_left, &mut f.angle_right] {
+            *a = (a.tan() * kh).atan();
+        }
     }
-    for a in [&mut f.angle_left, &mut f.angle_right, &mut f.angle_up, &mut f.angle_down] {
-        *a = (a.tan() * k).atan();
+    if kv < 1.0 {
+        for a in [&mut f.angle_up, &mut f.angle_down] {
+            *a = (a.tan() * kv).atan();
+        }
     }
 }
 
@@ -137,8 +155,10 @@ pub unsafe extern "C" fn pimax_get_view_poses(
     }
     let poses = unsafe { std::slice::from_raw_parts_mut(out_poses, view_count as usize) };
     let fovs = unsafe { std::slice::from_raw_parts_mut(out_fovs, view_count as usize) };
+    let kh = fov_scale_h();
+    let kv = fov_scale_v();
     for f in fovs.iter_mut().take(2) {
-        scale_fov(f, fov_scale());
+        scale_fov(f, kh, kv);
     }
     for (i, pose) in poses.iter_mut().enumerate().take(2) {
         // Rotation about +y: positive turns the left eye's forward vector (-z) towards -x.
@@ -283,12 +303,13 @@ pub unsafe extern "C" fn pimax_get_visibility_mask(
     let me = unsafe { &*(xdev as *mut PimaxHmd) };
     let enabled = crate::util::option_bool("PIMAX_HIDDEN_AREA", true);
     let (indices, vertices) = if enabled && view_index < 2 {
-        let scale = fov_scale();
+        let kh = fov_scale_h();
+        let kv = fov_scale_v();
         let mut fov = me.hmd_parts.distortion.fov[view_index as usize];
-        scale_fov(&mut fov, scale);
+        scale_fov(&mut fov, kh, kv);
         build_visibility_mask_data(
             me.config.render.hidden_area.as_ref(),
-            scale < 0.999,
+            kh < 0.999 || kv < 0.999,
             mask_type,
             view_index,
             &fov,
@@ -438,6 +459,32 @@ mod tests {
             &fov,
         );
         assert!(q_idx.is_empty() && q_verts.is_empty());
+    }
+
+    #[test]
+    fn scale_fov_per_axis() {
+        let base = symmetric_fov();
+
+        let mut same = base;
+        scale_fov(&mut same, 1.0, 1.0);
+        assert!((same.angle_left - base.angle_left).abs() < 1e-6);
+        assert!((same.angle_right - base.angle_right).abs() < 1e-6);
+        assert!((same.angle_up - base.angle_up).abs() < 1e-6);
+        assert!((same.angle_down - base.angle_down).abs() < 1e-6);
+
+        let mut h_only = base;
+        scale_fov(&mut h_only, 0.8, 1.0);
+        assert!((h_only.angle_left.tan() - base.angle_left.tan() * 0.8).abs() < 1e-5);
+        assert!((h_only.angle_right.tan() - base.angle_right.tan() * 0.8).abs() < 1e-5);
+        assert!((h_only.angle_up - base.angle_up).abs() < 1e-6);
+        assert!((h_only.angle_down - base.angle_down).abs() < 1e-6);
+
+        let mut v_only = base;
+        scale_fov(&mut v_only, 1.0, 0.85);
+        assert!((v_only.angle_left - base.angle_left).abs() < 1e-6);
+        assert!((v_only.angle_right - base.angle_right).abs() < 1e-6);
+        assert!((v_only.angle_up.tan() - base.angle_up.tan() * 0.85).abs() < 1e-5);
+        assert!((v_only.angle_down.tan() - base.angle_down.tan() * 0.85).abs() < 1e-5);
     }
 }
 
