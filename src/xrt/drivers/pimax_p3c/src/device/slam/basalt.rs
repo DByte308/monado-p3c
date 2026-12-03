@@ -21,7 +21,15 @@ impl ConfigFiles {
         let calib_path = files.dir.join("calibration.json");
         let vio_path = files.dir.join("vio_config.json");
         let unified_path = files.dir.join("basalt.toml");
-        fs::write(&calib_path, serde_json::to_string_pretty(&calib_json)?)?;
+        let calib_pretty = serde_json::to_string_pretty(&calib_json)?;
+        fs::write(&calib_path, &calib_pretty)?;
+        let rt_dir = crate::util::runtime_dir().join("pimax-p3c");
+        if fs::create_dir_all(&rt_dir).is_ok() {
+            let tmp = rt_dir.join("calibration.json.tmp");
+            if fs::write(&tmp, &calib_pretty).is_ok() {
+                let _ = fs::rename(&tmp, rt_dir.join("calibration.json"));
+            }
+        }
         let vio_config = match std::env::var("PIMAX_BASALT_OPTICAL_FLOW") {
             Ok(mode) if mode == "frame_to_frame" || mode == "patch" => {
                 match serde_json::from_str::<Value>(VIO_CONFIG) {

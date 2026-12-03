@@ -15,7 +15,7 @@
 //! Eight slots, round robin. Nothing is written unless the variable is set.
 
 use super::frame::FrameRef;
-use crate::util::option_bool;
+use crate::util::{env_flag_enabled, runtime_dir};
 use pimax_protocol::camera::{CAM_H, CAM_W, N_CAMS};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -25,12 +25,6 @@ const MAGIC: u32 = 0x3346_4350;
 const VERSION: u32 = 1;
 const HDR: usize = 32;
 const SLOTS: usize = 8;
-
-fn runtime_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
 
 fn path() -> PathBuf {
     std::env::var_os("PIMAX_ROOMMAP_FRAMES_FILE")
@@ -46,7 +40,7 @@ pub struct FrameTap {
 
 impl FrameTap {
     pub fn new() -> Option<FrameTap> {
-        if !option_bool("PIMAX_ROOMMAP_FRAMES", false) {
+        if !env_flag_enabled("PIMAX_ROOMMAP_FRAMES", "PIMAX_ROOMMAP", true) {
             return None;
         }
         let p = path();

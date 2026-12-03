@@ -39,6 +39,29 @@ pub fn create_xrt_imu_sample(
     }
 }
 
+pub fn env_flag_enabled(primary: &str, fallback: &str, default: bool) -> bool {
+    let is_falsy = |v: &str| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no" | "n" | "f"
+        )
+    };
+    match std::env::var(primary) {
+        Ok(v) if !v.trim().is_empty() => !is_falsy(&v),
+        _ => match std::env::var(fallback) {
+            Ok(v) if !v.trim().is_empty() => !is_falsy(&v),
+            _ => default,
+        },
+    }
+}
+
+pub fn runtime_dir() -> std::path::PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/tmp"))
+}
+
 pub fn now_ns() -> i64 {
     unsafe { os_monotonic_get_ns() }
 }

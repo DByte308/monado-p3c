@@ -29,17 +29,11 @@ const SLOTS: usize = 128;
 const HDR: usize = 16;
 const SLOT: usize = 40;
 
-fn runtime_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
-
 fn env_path(key: &str, default: &str) -> PathBuf {
     std::env::var_os(key)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| runtime_dir().join(default))
+        .unwrap_or_else(|| crate::util::runtime_dir().join(default))
 }
 
 fn qmul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -172,17 +166,15 @@ struct OffsetState {
 }
 
 impl Anchor {
-    /// `None` unless `PIMAX_ANCHOR=1`.
+    /// Enabled by default; set `PIMAX_ANCHOR=0` or `PIMAX_ROOMMAP=0` to disable.
     pub fn new() -> Option<Anchor> {
-        if !std::env::var("PIMAX_ANCHOR")
-            .map(|v| v == "1" || v == "true")
-            .unwrap_or(false)
-        {
+        if !crate::util::env_flag_enabled("PIMAX_ANCHOR", "PIMAX_ROOMMAP", true) {
             return None;
         }
         let offset_path = env_path("PIMAX_ANCHOR_FILE", "pimax-anchor.offset");
         let ring_path = env_path("PIMAX_ANCHOR_HEAD_FILE", "pimax-anchor.head");
         let _ = std::fs::remove_file(&offset_path); // a fresh SLAM world makes an old offset wrong
+        let _ = std::fs::remove_file(crate::util::runtime_dir().join("pimax-p3c/calibration.json"));
         let ring = HeadRing::open(&ring_path)?;
         Some(Anchor {
             offset_path,
