@@ -16,6 +16,9 @@ set(SHADERS
     clear.comp
     distortion.comp
     layer.comp
+    optical_flow_luma.comp
+    optical_flow_estimate.comp
+    optical_flow_smooth.comp
     mesh.frag
     mesh.vert
     layer_cylinder.frag

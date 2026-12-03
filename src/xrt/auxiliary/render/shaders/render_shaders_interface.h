@@ -29,6 +29,9 @@ struct render_shaders
 	VkShaderModule clear_comp;
 	VkShaderModule layer_comp;
 	VkShaderModule distortion_comp;
+	VkShaderModule optical_flow_luma_comp;
+	VkShaderModule optical_flow_estimate_comp;
+	VkShaderModule optical_flow_smooth_comp;
 
 	VkShaderModule mesh_vert;
 	VkShaderModule mesh_frag;

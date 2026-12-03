@@ -32,6 +32,8 @@
 #include "util/comp_render_helpers.h"
 #include "util/comp_base.h"
 
+#include <string.h>
+
 
 /*
  *
@@ -405,9 +407,63 @@ crc_clear_output(struct render_compute *render, const struct comp_render_dispatc
  *
  */
 
+/// Track primary projection layer across frames to separate new app frames from compositor repeats.
+static bool
+detect_primary_projection_frame_status(struct render_compute *render,
+                                       const struct comp_layer *layers,
+                                       uint32_t layer_count,
+                                       bool *out_is_new_app_frame)
+{
+	struct render_resources *r = render->r;
+	const struct comp_layer *proj_layer = NULL;
+	const struct xrt_layer_projection_view_data *v0 = NULL;
+
+	for (uint32_t i = 0; i < layer_count; i++) {
+		enum xrt_layer_type t = layers[i].data.type;
+		if (t == XRT_LAYER_PROJECTION) {
+			proj_layer = &layers[i];
+			v0 = &layers[i].data.proj.v[0];
+			break;
+		}
+		if (t == XRT_LAYER_PROJECTION_DEPTH) {
+			proj_layer = &layers[i];
+			v0 = &layers[i].data.depth.v[0];
+			break;
+		}
+	}
+
+	if (proj_layer == NULL || v0 == NULL) {
+		*out_is_new_app_frame = false;
+		return false;
+	}
+
+	uintptr_t sc = (uintptr_t)comp_layer_get_swapchain(proj_layer, 0);
+	uint32_t img_idx = v0->sub.image_index;
+	int64_t ts = proj_layer->data.timestamp;
+	struct xrt_pose pose = v0->pose;
+
+	bool same = r->compute.optical_flow.has_last_layer &&
+	            r->compute.optical_flow.last_layer_sc == sc &&
+	            r->compute.optical_flow.last_layer_img_idx == img_idx &&
+	            r->compute.optical_flow.last_layer_ts == ts &&
+	            memcmp(&r->compute.optical_flow.last_layer_pose, &pose, sizeof(pose)) == 0;
+
+	r->compute.optical_flow.has_last_layer = true;
+	r->compute.optical_flow.last_layer_sc = sc;
+	r->compute.optical_flow.last_layer_img_idx = img_idx;
+	r->compute.optical_flow.last_layer_ts = ts;
+	r->compute.optical_flow.last_layer_pose = pose;
+
+	*out_is_new_app_frame = !same;
+	return true;
+}
+
 /// For use after squashing layers
 static void
-crc_distortion_after_squash(struct render_compute *render, const struct comp_render_dispatch_data *d)
+crc_distortion_after_squash(struct render_compute *render,
+                            const struct comp_render_dispatch_data *d,
+                            bool has_projection,
+                            bool is_new_app_frame)
 {
 	if (d->target.view_count > XRT_MAX_VIEWS) {
 		U_LOG_E("Only supports max %d views!", XRT_MAX_VIEWS);
@@ -450,6 +506,7 @@ crc_distortion_after_squash(struct render_compute *render, const struct comp_ren
 	}
 
 	if (!d->do_timewarp) {
+		render_compute_optical_flow_reset(render);
 		render_compute_projection_no_timewarp( //
 		    render,                            //
 		    src_samplers,                      //
@@ -460,6 +517,17 @@ crc_distortion_after_squash(struct render_compute *render, const struct comp_ren
 		    d->target.cs.final_layout,         // target_final_layout
 		    target_viewport_datas);            // views
 	} else {
+		if (has_projection) {
+			render_compute_optical_flow_update( //
+			    render,                         //
+			    src_image_views,                //
+			    src_norm_rects,                 //
+			    world_poses_scanout_begin,      //
+			    src_fovs,                       //
+			    is_new_app_frame);              //
+		} else {
+			render_compute_optical_flow_reset(render);
+		}
 		render_compute_projection_scanout_compensation( //
 		    render,                                     //
 		    src_samplers,                               //
@@ -480,7 +548,8 @@ static void
 crc_distortion_fast_path(struct render_compute *render,
                          const struct comp_render_dispatch_data *d,
                          const struct comp_layer *layer,
-                         const struct xrt_layer_projection_view_data *vds[XRT_MAX_VIEWS])
+                         const struct xrt_layer_projection_view_data *vds[XRT_MAX_VIEWS],
+                         bool is_new_app_frame)
 {
 	if (d->target.view_count > XRT_MAX_VIEWS) {
 		U_LOG_E("Only supports max %d views!", XRT_MAX_VIEWS);
@@ -542,6 +611,7 @@ crc_distortion_fast_path(struct render_compute *render,
 	}
 
 	if (!d->do_timewarp) {
+		render_compute_optical_flow_reset(render);
 		render_compute_projection_no_timewarp( //
 		    render,                            //
 		    src_samplers,                      //
@@ -552,6 +622,13 @@ crc_distortion_fast_path(struct render_compute *render,
 		    d->target.cs.final_layout,         //
 		    target_viewport_datas);            //
 	} else {
+		render_compute_optical_flow_update( //
+		    render,                         //
+		    src_image_views,                //
+		    src_norm_rects,                 //
+		    src_poses,                      //
+		    src_fovs,                       //
+		    is_new_app_frame);              //
 		render_compute_projection_timewarp( //
 		    render,                         //
 		    src_samplers,                   //
@@ -839,6 +916,9 @@ comp_render_cs_dispatch(struct render_compute *render,
 	// We want to read from the images afterwards.
 	VkImageLayout transition_to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
+	bool is_new_app_frame = false;
+	bool has_projection = detect_primary_projection_frame_status(render, layers, layer_count, &is_new_app_frame);
+
 	if (fast_path && layer->data.type == XRT_LAYER_PROJECTION) {
 		// Fast path.
 		const struct xrt_layer_projection_data *proj = &layer->data.proj;
@@ -850,7 +930,8 @@ comp_render_cs_dispatch(struct render_compute *render,
 		    render,               //
 		    d,                    //
 		    layer,                //
-		    vds);                 //
+		    vds,                  //
+		    is_new_app_frame);    //
 
 	} else if (fast_path && layer->data.type == XRT_LAYER_PROJECTION_DEPTH) {
 		// Fast path.
@@ -863,7 +944,8 @@ comp_render_cs_dispatch(struct render_compute *render,
 		    render,               //
 		    d,                    //
 		    layer,                //
-		    vds);                 //
+		    vds,                  //
+		    is_new_app_frame);    //
 
 	} else if (layer_count > 0) {
 		// Compute layer squasher
@@ -886,9 +968,12 @@ comp_render_cs_dispatch(struct render_compute *render,
 		 */
 		crc_distortion_after_squash( //
 		    render,                  //
-		    d);                      //
+		    d,                       //
+		    has_projection,          //
+		    is_new_app_frame);       //
 
 	} else {
+		render_compute_optical_flow_reset(render);
 		// Just clear the screen
 		crc_clear_output( //
 		    render,       //

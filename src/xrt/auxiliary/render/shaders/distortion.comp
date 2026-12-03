@@ -32,6 +32,7 @@ layout(set = 0, binding = 3, std140) uniform restrict Config
 	vec4 color_gain_contrast;
 	vec4 sat_sharp_pad;
 }ubo;
+layout(set = 0, binding = 4) uniform sampler2D optical_flow[k_view_count];
 
 
 vec2 position_to_uv(ivec2 extent, uint ix, uint iy)
@@ -97,15 +98,6 @@ vec2 transform_uv_timewarp(vec2 uv, uint iz)
 	return values.xy;
 }
 
-vec2 transform_uv(vec2 uv, uint iz)
-{
-	if (k_do_timewarp) {
-		uv = transform_uv_timewarp(uv, iz);
-	}
-
-	return transform_uv_subimage(uv, iz);
-}
-
 void main()
 {
 	uint ix = gl_GlobalInvocationID.x;
@@ -125,10 +117,25 @@ void main()
 	vec2 g_uv = texture(distortion[k_view_count * 1 + iz], dist_uv).xy;
 	vec2 b_uv = texture(distortion[k_view_count * 2 + iz], dist_uv).xy;
 
-	// Do any transformation needed.
-	r_uv = transform_uv(r_uv, iz);
-	g_uv = transform_uv(g_uv, iz);
-	b_uv = transform_uv(b_uv, iz);
+	// Do timewarp and optional optical-flow motion extrapolation before subimage mapping.
+	if (k_do_timewarp) {
+		r_uv = transform_uv_timewarp(r_uv, iz);
+		g_uv = transform_uv_timewarp(g_uv, iz);
+		b_uv = transform_uv_timewarp(b_uv, iz);
+	}
+
+	float flow_scale = ubo.sat_sharp_pad.z;
+	if (flow_scale > 0.001) {
+		vec3 fl = texture(optical_flow[iz], clamp(g_uv, 0.0, 1.0)).rgb;
+		vec2 uv_shift = clamp(fl.xy * (fl.z * flow_scale), vec2(-0.05), vec2(0.05));
+		r_uv -= uv_shift;
+		g_uv -= uv_shift;
+		b_uv -= uv_shift;
+	}
+
+	r_uv = transform_uv_subimage(r_uv, iz);
+	g_uv = transform_uv_subimage(g_uv, iz);
+	b_uv = transform_uv_subimage(b_uv, iz);
 
 	// Sample the source with distorted and chromatic-aberration corrected samples.
 	vec4 colour = vec4(              //

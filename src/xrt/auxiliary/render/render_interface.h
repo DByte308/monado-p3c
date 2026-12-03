@@ -482,6 +482,9 @@ struct render_resources
 		//! Uniform data binding.
 		uint32_t ubo_binding;
 
+		//! Optical flow binding in compute distortion shader.
+		uint32_t optical_flow_binding;
+
 		struct
 		{
 			//! Descriptor set layout for compute.
@@ -537,6 +540,44 @@ struct render_resources
 
 			//! @todo other resources
 		} clear;
+
+		struct
+		{
+			VkDescriptorSetLayout descriptor_set_layout;
+			VkPipelineLayout pipeline_layout;
+			VkPipeline luma_pipeline;
+			VkPipeline estimate_pipeline;
+			VkPipeline smooth_pipeline;
+
+			struct render_optical_flow_view
+			{
+				struct render_optical_flow_image
+				{
+					VkImage image;
+					VkImageView view;
+					VkDeviceMemory memory;
+				} luma_fine[2], luma_coarse[2], flow_coarse, flow_fine, flow_smooth;
+			} views[XRT_MAX_VIEWS];
+
+			uint32_t curr_slot;
+			bool has_prev;
+			bool has_curr;
+			bool flow_valid;
+			int64_t last_new_frame_ns;
+			int64_t dt_app_ns;
+			uint32_t repeat_count;
+			struct xrt_pose hist_poses[2][XRT_MAX_VIEWS];
+			struct xrt_fov hist_fovs[2][XRT_MAX_VIEWS];
+
+			// Frame change detection for fast path and squashed multi-layer / quad-view apps.
+			bool has_last_layer;
+			uintptr_t last_layer_sc;
+			uint32_t last_layer_img_idx;
+			int64_t last_layer_ts;
+			struct xrt_pose last_layer_pose;
+
+			float active_flow_scale;
+		} optical_flow;
 	} compute;
 
 	struct
@@ -1483,6 +1524,31 @@ render_compute_projection_no_timewarp(struct render_compute *render,
                                       VkImageView target_image_view,
                                       VkImageLayout target_final_layout,
                                       const struct render_viewport_data views[XRT_MAX_VIEWS]);
+
+#define RENDER_OPTICAL_FLOW_FINE_DIM 256
+#define RENDER_OPTICAL_FLOW_COARSE_DIM 64
+
+/*!
+ * Update optical flow luma history and (on repeated frames) compute motion
+ * vectors when `XRT_SMART_SMOOTHING_FLOW` is enabled.
+ *
+ * @public @memberof render_compute
+ */
+void
+render_compute_optical_flow_update(struct render_compute *render,
+                                   VkImageView src_image_views[XRT_MAX_VIEWS],
+                                   const struct xrt_normalized_rect src_norm_rects[XRT_MAX_VIEWS],
+                                   const struct xrt_pose src_poses[XRT_MAX_VIEWS],
+                                   const struct xrt_fov src_fovs[XRT_MAX_VIEWS],
+                                   bool is_new_app_frame);
+
+/*!
+ * Clears active optical flow warp for frames with no valid flow (e.g. non-projection).
+ *
+ * @public @memberof render_compute
+ */
+void
+render_compute_optical_flow_reset(struct render_compute *render);
 
 /*!
  * @public @memberof render_compute

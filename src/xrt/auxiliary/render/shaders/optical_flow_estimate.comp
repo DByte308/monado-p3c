@@ -1,0 +1,151 @@
+// Copyright 2026, Pimax-Linux Contributors.
+// SPDX-License-Identifier: BSL-1.0
+
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D in_a; // curr luma
+layout(set = 0, binding = 1) uniform sampler2D in_b; // prev luma
+layout(set = 0, binding = 2) uniform sampler2D in_c; // coarse flow (optional)
+layout(set = 0, binding = 3, rgba16f) uniform writeonly restrict image2D out_img;
+
+layout(push_constant) uniform Push
+{
+	mat4 rot_prev_from_curr;
+	vec4 rect;   // uv_to_tanangle: (x, y, w, h)
+	vec4 params; // (out_w, out_h, search_radius, use_coarse)
+}
+pc;
+
+vec2
+rotation_comp_prev_uv(vec2 uv)
+{
+	vec4 ray = vec4(uv * pc.rect.zw + pc.rect.xy, -1.0, 1.0);
+	ray.y = -ray.y;
+	ray = pc.rot_prev_from_curr * ray;
+	return (ray.xy / max(ray.w, 1e-5)) * 0.5 + 0.5;
+}
+
+float
+eval_patch_sad(float curr_p[9], vec2 prev_center, vec2 step_uv)
+{
+	float sad = 0.0;
+	int idx = 0;
+	for (int py = -1; py <= 1; ++py) {
+		for (int px = -1; px <= 1; ++px) {
+			float p = texture(in_b, prev_center + vec2(float(px), float(py)) * step_uv).r;
+			sad += abs(curr_p[idx] - p);
+			idx++;
+		}
+	}
+	return sad / 9.0;
+}
+
+void
+main()
+{
+	uint ix = gl_GlobalInvocationID.x;
+	uint iy = gl_GlobalInvocationID.y;
+
+	ivec2 out_size = ivec2(pc.params.xy);
+	if (ix >= uint(out_size.x) || iy >= uint(out_size.y)) {
+		return;
+	}
+
+	vec2 step_uv = 1.0 / vec2(out_size);
+	vec2 uv = (vec2(float(ix), float(iy)) + 0.5) * step_uv;
+	vec2 base_flow = (pc.params.w > 0.5) ? texture(in_c, uv).xy : vec2(0.0);
+
+	// Load 3x3 patch from current luma and compute local contrast/variance.
+	float curr_p[9];
+	float mean = 0.0;
+	int idx = 0;
+	for (int py = -1; py <= 1; ++py) {
+		for (int px = -1; px <= 1; ++px) {
+			float v = texture(in_a, uv + vec2(float(px), float(py)) * step_uv).r;
+			curr_p[idx++] = v;
+			mean += v;
+		}
+	}
+	mean /= 9.0;
+
+	float local_var = 0.0;
+	for (int i = 0; i < 9; ++i) {
+		local_var += abs(curr_p[i] - mean);
+	}
+	local_var /= 9.0;
+
+	if (local_var < 0.008) {
+		imageStore(out_img, ivec2(ix, iy), vec4(base_flow, 0.0, 0.0));
+		return;
+	}
+
+	vec2 uv_rot_prev = rotation_comp_prev_uv(uv);
+	if (uv_rot_prev.x < 0.01 || uv_rot_prev.x > 0.99 || uv_rot_prev.y < 0.01 || uv_rot_prev.y > 0.99) {
+		imageStore(out_img, ivec2(ix, iy), vec4(0.0));
+		return;
+	}
+
+	int radius = clamp(int(pc.params.z + 0.5), 1, 5);
+	const float max_flow = 0.055;
+
+	float best_cost = 1e9;
+	float best_sad = 1e9;
+	int best_dx = 0;
+	int best_dy = 0;
+
+	for (int dy = -radius; dy <= radius; ++dy) {
+		for (int dx = -radius; dx <= radius; ++dx) {
+			vec2 cand = base_flow + vec2(float(dx), float(dy)) * step_uv;
+			vec2 prev_uv = uv_rot_prev - cand;
+			if (prev_uv.x < 0.005 || prev_uv.x > 0.995 || prev_uv.y < 0.005 || prev_uv.y > 0.995) {
+				continue;
+			}
+			float sad = eval_patch_sad(curr_p, prev_uv, step_uv);
+			float cost = sad + 0.002 * (length(cand) / max_flow);
+			if (cost < best_cost) {
+				best_cost = cost;
+				best_sad = sad;
+				best_dx = dx;
+				best_dy = dy;
+			}
+		}
+	}
+
+	if (best_sad > 1e8) {
+		imageStore(out_img, ivec2(ix, iy), vec4(0.0));
+		return;
+	}
+
+	// Sub-pixel parabolic refinement in X and Y around (best_dx, best_dy).
+	vec2 sub_offset = vec2(0.0);
+	vec2 best_center = uv_rot_prev - (base_flow + vec2(float(best_dx), float(best_dy)) * step_uv);
+	float sad_xm = eval_patch_sad(curr_p, best_center + vec2(step_uv.x, 0.0), step_uv);
+	float sad_xp = eval_patch_sad(curr_p, best_center - vec2(step_uv.x, 0.0), step_uv);
+	float denom_x = sad_xm - 2.0 * best_sad + sad_xp;
+	if (denom_x > 1e-4) {
+		sub_offset.x = clamp(0.5 * (sad_xm - sad_xp) / denom_x, -0.5, 0.5);
+	}
+	float sad_ym = eval_patch_sad(curr_p, best_center + vec2(0.0, step_uv.y), step_uv);
+	float sad_yp = eval_patch_sad(curr_p, best_center - vec2(0.0, step_uv.y), step_uv);
+	float denom_y = sad_ym - 2.0 * best_sad + sad_yp;
+	if (denom_y > 1e-4) {
+		sub_offset.y = clamp(0.5 * (sad_ym - sad_yp) / denom_y, -0.5, 0.5);
+	}
+
+	vec2 flow = base_flow + (vec2(float(best_dx), float(best_dy)) + sub_offset) * step_uv;
+
+	float match_q = exp(-best_sad / max(local_var * 1.5, 0.02));
+	float edge_d = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+	float border_w = smoothstep(0.0, 0.06, edge_d);
+	float conf = clamp(match_q * border_w, 0.0, 1.0);
+
+	float flow_len = length(flow);
+	if (flow_len > max_flow) {
+		flow *= max_flow / flow_len;
+		conf *= 0.5;
+	}
+
+	imageStore(out_img, ivec2(ix, iy), vec4(flow.x, flow.y, conf, 0.0));
+}

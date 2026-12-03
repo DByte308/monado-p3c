@@ -1,0 +1,58 @@
+// Copyright 2026, Pimax-Linux Contributors.
+// SPDX-License-Identifier: BSL-1.0
+
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D in_a; // raw fine flow
+layout(set = 0, binding = 1) uniform sampler2D in_b;
+layout(set = 0, binding = 2) uniform sampler2D in_c;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly restrict image2D out_img;
+
+layout(push_constant) uniform Push
+{
+	mat4 rot_prev_from_curr;
+	vec4 rect;
+	vec4 params; // (out_w, out_h, unused, unused)
+}
+pc;
+
+void
+main()
+{
+	uint ix = gl_GlobalInvocationID.x;
+	uint iy = gl_GlobalInvocationID.y;
+
+	ivec2 out_size = ivec2(pc.params.xy);
+	if (ix >= uint(out_size.x) || iy >= uint(out_size.y)) {
+		return;
+	}
+
+	vec2 step_uv = 1.0 / vec2(out_size);
+	vec2 uv = (vec2(float(ix), float(iy)) + 0.5) * step_uv;
+
+	vec3 center = texture(in_a, uv).rgb;
+	vec2 sum_flow = vec2(0.0);
+	float sum_w = 0.0;
+	float sum_conf = 0.0;
+	float kernel_w = 0.0;
+
+	for (int dy = -1; dy <= 1; ++dy) {
+		for (int dx = -1; dx <= 1; ++dx) {
+			float spatial = (dx == 0 && dy == 0) ? 2.0 : ((dx == 0 || dy == 0) ? 1.0 : 0.5);
+			vec3 s = texture(in_a, uv + vec2(float(dx), float(dy)) * step_uv).rgb;
+			vec2 diff = s.xy - center.xy;
+			float edge = exp(-dot(diff, diff) / 0.0004);
+			float w = spatial * s.z * edge;
+			sum_flow += s.xy * w;
+			sum_w += w;
+			sum_conf += s.z * spatial;
+			kernel_w += spatial;
+		}
+	}
+
+	vec2 out_flow = (sum_w > 1e-4) ? (sum_flow / sum_w) : vec2(0.0);
+	float out_conf = clamp(sum_conf / max(kernel_w, 1e-4), 0.0, 1.0);
+	imageStore(out_img, ivec2(ix, iy), vec4(out_flow, out_conf, 0.0));
+}

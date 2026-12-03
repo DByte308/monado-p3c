@@ -74,6 +74,28 @@ static const struct render_post_param_desc k_post_params[6] = {
     {"XRT_COMPOSITOR_SHARPNESS", 0.0f, 0.0f, 1.0f},
 };
 
+struct render_live_settings_cache
+{
+	pthread_mutex_t lock;
+	bool initialized;
+	float env_vals[6];
+	float active_vals[6];
+	float env_flow;
+	float active_flow;
+	char settings_path[1024];
+	int64_t last_check_ns;
+	bool have_stat;
+	time_t last_mtime_sec;
+	long last_mtime_nsec;
+};
+
+static struct render_live_settings_cache g_live_settings = {
+    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .env_vals = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f},
+    .active_vals = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f},
+    .last_check_ns = -250000000LL,
+};
+
 static float
 parse_clamped_float(const char *s, float fallback, float min_v, float max_v)
 {
@@ -96,12 +118,32 @@ parse_clamped_float(const char *s, float fallback, float min_v, float max_v)
 	return f;
 }
 
+static float
+parse_flow_strength(const char *s, float fallback)
+{
+	if (s == NULL || s[0] == '\0') {
+		return fallback;
+	}
+	if (strcmp(s, "0") == 0 || strcmp(s, "off") == 0 || strcmp(s, "false") == 0 || strcmp(s, "no") == 0) {
+		return 0.0f;
+	}
+	if (strcmp(s, "1") == 0 || strcmp(s, "on") == 0 || strcmp(s, "true") == 0 || strcmp(s, "yes") == 0) {
+		return 1.0f;
+	}
+	return parse_clamped_float(s, fallback, 0.0f, 1.0f);
+}
+
 static void
-reload_live_post_settings(const char *path, const float env_vals[6], float active_vals[6])
+reload_live_post_settings(const char *path,
+                          const float env_vals[6],
+                          float env_flow,
+                          float active_vals[6],
+                          float *active_flow)
 {
 	for (size_t i = 0; i < 6; ++i) {
 		active_vals[i] = env_vals[i];
 	}
+	*active_flow = env_flow;
 	if (path == NULL || path[0] == '\0') {
 		return;
 	}
@@ -137,64 +179,92 @@ reload_live_post_settings(const char *path, const float env_vals[6], float activ
 			active_vals[i] = parse_clamped_float(item->valuestring, active_vals[i], d->min, d->max);
 		}
 	}
+
+	const cJSON *flow_item = u_json_get(root, "XRT_SMART_SMOOTHING_FLOW");
+	if (flow_item != NULL) {
+		if (cJSON_IsNull(flow_item)) {
+			*active_flow = 1.0f;
+		} else if (cJSON_IsBool(flow_item)) {
+			*active_flow = cJSON_IsTrue(flow_item) ? 1.0f : 0.0f;
+		} else if (cJSON_IsNumber(flow_item) && isfinite(flow_item->valuedouble)) {
+			float f = (float)flow_item->valuedouble;
+			*active_flow = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+		} else if (cJSON_IsString(flow_item) && flow_item->valuestring != NULL) {
+			*active_flow = parse_flow_strength(flow_item->valuestring, *active_flow);
+		}
+	}
 	cJSON_Delete(root);
 }
 
 static void
-render_post_process_fill_ubo(struct render_compute_distortion_ubo_data *data)
+sync_live_settings_locked(int64_t now_ns)
 {
-	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-	static bool initialized = false;
-	static float env_vals[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};
-	static float active_vals[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};
-	static char settings_path[1024] = {0};
-	static int64_t last_check_ns = -250000000LL;
-	static bool have_stat = false;
-	static time_t last_mtime_sec = 0;
-	static long last_mtime_nsec = 0;
-
-	pthread_mutex_lock(&lock);
-	if (!initialized) {
+	struct render_live_settings_cache *s = &g_live_settings;
+	if (!s->initialized) {
 		for (size_t i = 0; i < 6; ++i) {
 			const struct render_post_param_desc *d = &k_post_params[i];
-			env_vals[i] = parse_clamped_float(getenv(d->key), d->def, d->min, d->max);
-			active_vals[i] = env_vals[i];
+			s->env_vals[i] = parse_clamped_float(getenv(d->key), d->def, d->min, d->max);
+			s->active_vals[i] = s->env_vals[i];
 		}
+
+		const char *ss = getenv("XRT_SMART_SMOOTHING");
+		bool ss_on = (ss != NULL && ss[0] != '\0' && strcmp(ss, "0") != 0 && strcmp(ss, "off") != 0 &&
+		              strcmp(ss, "false") != 0 && strcmp(ss, "no") != 0);
+		s->env_flow = parse_flow_strength(getenv("XRT_SMART_SMOOTHING_FLOW"), ss_on ? 1.0f : 0.0f);
+		s->active_flow = s->env_flow;
+
 		const char *rt = getenv("XDG_RUNTIME_DIR");
 		if (rt != NULL && rt[0] != '\0') {
-			snprintf(settings_path, sizeof(settings_path), "%s/pimax-p3c/settings.json", rt);
+			snprintf(s->settings_path, sizeof(s->settings_path), "%s/pimax-p3c/settings.json", rt);
 		}
-		initialized = true;
+		s->initialized = true;
 	}
 
-	int64_t now_ns = os_monotonic_get_ns();
-	if (settings_path[0] != '\0' && (now_ns - last_check_ns) >= 250000000LL) {
-		last_check_ns = now_ns;
+	if (s->settings_path[0] != '\0' && (now_ns - s->last_check_ns) >= 250000000LL) {
+		s->last_check_ns = now_ns;
 		struct stat st;
-		if (stat(settings_path, &st) == 0) {
-			if (!have_stat || st.st_mtim.tv_sec != last_mtime_sec ||
-			    st.st_mtim.tv_nsec != last_mtime_nsec) {
-				have_stat = true;
-				last_mtime_sec = st.st_mtim.tv_sec;
-				last_mtime_nsec = st.st_mtim.tv_nsec;
-				reload_live_post_settings(settings_path, env_vals, active_vals);
+		if (stat(s->settings_path, &st) == 0) {
+			if (!s->have_stat || st.st_mtim.tv_sec != s->last_mtime_sec ||
+			    st.st_mtim.tv_nsec != s->last_mtime_nsec) {
+				s->have_stat = true;
+				s->last_mtime_sec = st.st_mtim.tv_sec;
+				s->last_mtime_nsec = st.st_mtim.tv_nsec;
+				reload_live_post_settings(s->settings_path, s->env_vals, s->env_flow, s->active_vals,
+				                          &s->active_flow);
 			}
-		} else if (have_stat) {
-			have_stat = false;
-			last_mtime_sec = 0;
-			last_mtime_nsec = 0;
-			reload_live_post_settings(NULL, env_vals, active_vals);
+		} else if (s->have_stat) {
+			s->have_stat = false;
+			s->last_mtime_sec = 0;
+			s->last_mtime_nsec = 0;
+			reload_live_post_settings(NULL, s->env_vals, s->env_flow, s->active_vals, &s->active_flow);
 		}
 	}
+}
+
+static float
+render_get_smart_smoothing_flow_strength(int64_t now_ns)
+{
+	pthread_mutex_lock(&g_live_settings.lock);
+	sync_live_settings_locked(now_ns);
+	float flow = g_live_settings.active_flow;
+	pthread_mutex_unlock(&g_live_settings.lock);
+	return flow;
+}
+
+static void
+render_post_process_fill_ubo(struct render_compute_distortion_ubo_data *data, float flow_scale)
+{
+	pthread_mutex_lock(&g_live_settings.lock);
+	sync_live_settings_locked(os_monotonic_get_ns());
 
 	for (size_t i = 0; i < 4; ++i) {
-		data->color_gain_contrast[i] = active_vals[i];
+		data->color_gain_contrast[i] = g_live_settings.active_vals[i];
 	}
-	data->sat_sharp_pad[0] = active_vals[4];
-	data->sat_sharp_pad[1] = active_vals[5];
-	data->sat_sharp_pad[2] = 0.0f;
+	data->sat_sharp_pad[0] = g_live_settings.active_vals[4];
+	data->sat_sharp_pad[1] = g_live_settings.active_vals[5];
+	data->sat_sharp_pad[2] = flow_scale;
 	data->sat_sharp_pad[3] = 0.0f;
-	pthread_mutex_unlock(&lock);
+	pthread_mutex_unlock(&g_live_settings.lock);
 }
 
 /*
@@ -309,6 +379,9 @@ update_compute_shared_descriptor_set(struct vk_bundle *vk,
                                      uint32_t ubo_binding,
                                      VkBuffer ubo_buffer,
                                      VkDeviceSize ubo_size,
+                                     uint32_t optical_flow_binding,
+                                     VkSampler optical_flow_samplers[XRT_MAX_VIEWS],
+                                     VkImageView optical_flow_image_views[XRT_MAX_VIEWS],
                                      VkDescriptorSet descriptor_set,
                                      uint32_t view_count)
 {
@@ -337,7 +410,14 @@ update_compute_shared_descriptor_set(struct vk_bundle *vk,
 	    .range = ubo_size,
 	};
 
-	VkWriteDescriptorSet write_descriptor_sets[4] = {
+	VkDescriptorImageInfo flow_image_info[XRT_MAX_VIEWS];
+	for (uint32_t i = 0; i < view_count; ++i) {
+		flow_image_info[i].sampler = optical_flow_samplers[i];
+		flow_image_info[i].imageView = optical_flow_image_views[i];
+		flow_image_info[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	}
+
+	VkWriteDescriptorSet write_descriptor_sets[5] = {
 	    {
 	        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
 	        .dstSet = descriptor_set,
@@ -369,6 +449,14 @@ update_compute_shared_descriptor_set(struct vk_bundle *vk,
 	        .descriptorCount = 1,
 	        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
 	        .pBufferInfo = &buffer_info,
+	    },
+	    {
+	        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+	        .dstSet = descriptor_set,
+	        .dstBinding = optical_flow_binding,
+	        .descriptorCount = view_count,
+	        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+	        .pImageInfo = flow_image_info,
 	    },
 	};
 
@@ -447,13 +535,16 @@ dispatch_project_pipeline(struct render_compute *render,
 	 * UBO
 	 */
 
+	float flow_scale = r->compute.optical_flow.active_flow_scale;
+	r->compute.optical_flow.active_flow_scale = 0.0f;
+
 	struct render_compute_distortion_ubo_data *data =
 	    (struct render_compute_distortion_ubo_data *)r->compute.distortion.ubo.mapped;
 	for (uint32_t i = 0; i < render->r->view_count; ++i) {
 		data->views[i] = views[i];
 		data->post_transforms[i] = src_norm_rects[i];
 	}
-	render_post_process_fill_ubo(data);
+	render_post_process_fill_ubo(data, flow_scale);
 
 
 	/*
@@ -480,10 +571,15 @@ dispatch_project_pipeline(struct render_compute *render,
 
 	VkSampler sampler = r->samplers.clamp_to_edge;
 	VkSampler distortion_samplers[3 * XRT_MAX_VIEWS];
+	VkSampler flow_samplers[XRT_MAX_VIEWS];
+	VkImageView flow_image_views[XRT_MAX_VIEWS];
 	for (uint32_t i = 0; i < render->r->view_count; ++i) {
 		distortion_samplers[3 * i + 0] = sampler;
 		distortion_samplers[3 * i + 1] = sampler;
 		distortion_samplers[3 * i + 2] = sampler;
+		flow_samplers[i] = sampler;
+		flow_image_views[i] = (flow_scale > 0.001f) ? r->compute.optical_flow.views[i].flow_smooth.view
+		                                            : r->mock.color.image_view;
 	}
 
 	update_compute_shared_descriptor_set( //
@@ -499,6 +595,9 @@ dispatch_project_pipeline(struct render_compute *render,
 	    r->compute.ubo_binding,           //
 	    r->compute.distortion.ubo.buffer, //
 	    VK_WHOLE_SIZE,                    //
+	    r->compute.optical_flow_binding,  //
+	    flow_samplers,                    //
+	    flow_image_views,                 //
 	    render->shared_descriptor_set,    //
 	    render->r->view_count);           //
 
@@ -848,6 +947,246 @@ render_compute_projection_no_timewarp(struct render_compute *render,
 	                          target_final_layout, views, r->compute.distortion.pipeline);
 }
 
+struct optical_flow_push_constants
+{
+	struct xrt_matrix_4x4 rot_prev_from_curr;
+	float rect[4];
+	float params[4];
+};
+
+static void
+dispatch_optical_flow_pass(struct render_compute *render,
+                           VkPipeline pipeline,
+                           VkImageView in_a,
+                           VkImageView in_b,
+                           VkImageView in_c,
+                           VkImage out_image,
+                           VkImageView out_view,
+                           uint32_t out_dim,
+                           const struct optical_flow_push_constants *pc)
+{
+	struct vk_bundle *vk = vk_from_render(render);
+	struct render_resources *r = render->r;
+
+	VkDescriptorSet ds = VK_NULL_HANDLE;
+	VkResult ret = vk_create_descriptor_set(               //
+	    vk,                                                //
+	    r->compute.descriptor_pool,                        //
+	    r->compute.optical_flow.descriptor_set_layout,     //
+	    &ds);                                              //
+	if (ret != VK_SUCCESS) {
+		return;
+	}
+
+	VkImageSubresourceRange subresource_range = {
+	    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+	    .baseMipLevel = 0,
+	    .levelCount = 1,
+	    .baseArrayLayer = 0,
+	    .layerCount = 1,
+	};
+
+	vk_cmd_image_barrier_locked(           //
+	    vk,                                //
+	    r->cmd,                            //
+	    out_image,                         //
+	    0,                                 //
+	    VK_ACCESS_SHADER_WRITE_BIT,        //
+	    VK_IMAGE_LAYOUT_UNDEFINED,         //
+	    VK_IMAGE_LAYOUT_GENERAL,           //
+	    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, //
+	    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, //
+	    subresource_range);                //
+
+	VkSampler sampler = r->samplers.clamp_to_edge;
+	VkDescriptorImageInfo infos[4] = {
+	    {.sampler = sampler, .imageView = in_a, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {.sampler = sampler, .imageView = in_b, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {.sampler = sampler, .imageView = in_c, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+	    {.imageView = out_view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL},
+	};
+	VkWriteDescriptorSet writes[4] = {
+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &infos[0]},
+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &infos[1]},
+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 2, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &infos[2]},
+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 3, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &infos[3]},
+	};
+	vk->vkUpdateDescriptorSets(vk->device, ARRAY_SIZE(writes), writes, 0, NULL);
+
+	vk->vkCmdBindPipeline(r->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+	vk->vkCmdBindDescriptorSets(r->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r->compute.optical_flow.pipeline_layout,
+	                            0, 1, &ds, 0, NULL);
+	vk->vkCmdPushConstants(r->cmd, r->compute.optical_flow.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+	                       sizeof(*pc), pc);
+
+	uint32_t gx = uint_divide_and_round_up(out_dim, 8);
+	vk->vkCmdDispatch(r->cmd, gx, gx, 1);
+
+	vk_cmd_image_barrier_locked(                //
+	    vk,                                     //
+	    r->cmd,                                 //
+	    out_image,                              //
+	    VK_ACCESS_SHADER_WRITE_BIT,             //
+	    VK_ACCESS_SHADER_READ_BIT,              //
+	    VK_IMAGE_LAYOUT_GENERAL,                //
+	    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, //
+	    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,   //
+	    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,   //
+	    subresource_range);                     //
+}
+
+void
+render_compute_optical_flow_reset(struct render_compute *render)
+{
+	assert(render->r != NULL);
+	render->r->compute.optical_flow.active_flow_scale = 0.0f;
+	render->r->compute.optical_flow.has_last_layer = false;
+	render->r->compute.optical_flow.has_prev = false;
+	render->r->compute.optical_flow.has_curr = false;
+	render->r->compute.optical_flow.flow_valid = false;
+	render->r->compute.optical_flow.repeat_count = 0;
+}
+
+void
+render_compute_optical_flow_update(struct render_compute *render,
+                                   VkImageView src_image_views[XRT_MAX_VIEWS],
+                                   const struct xrt_normalized_rect src_norm_rects[XRT_MAX_VIEWS],
+                                   const struct xrt_pose src_poses[XRT_MAX_VIEWS],
+                                   const struct xrt_fov src_fovs[XRT_MAX_VIEWS],
+                                   bool is_new_app_frame)
+{
+	assert(render->r != NULL);
+	struct render_resources *r = render->r;
+	int64_t now_ns = os_monotonic_get_ns();
+	float strength = render_get_smart_smoothing_flow_strength(now_ns);
+	if (strength <= 0.001f) {
+		r->compute.optical_flow.active_flow_scale = 0.0f;
+		return;
+	}
+
+	uint32_t curr = r->compute.optical_flow.curr_slot;
+	VkImageView mock_view = r->mock.color.image_view;
+
+	if (is_new_app_frame) {
+		curr ^= 1;
+		r->compute.optical_flow.curr_slot = curr;
+
+		int64_t dt = now_ns - r->compute.optical_flow.last_new_frame_ns;
+		if (!r->compute.optical_flow.has_curr || r->compute.optical_flow.last_new_frame_ns == 0 ||
+		    dt < 2000000LL || dt > 100000000LL) {
+			r->compute.optical_flow.has_prev = false;
+			r->compute.optical_flow.dt_app_ns = 0;
+		} else {
+			r->compute.optical_flow.has_prev = true;
+			r->compute.optical_flow.dt_app_ns = dt;
+		}
+		r->compute.optical_flow.has_curr = true;
+		r->compute.optical_flow.last_new_frame_ns = now_ns;
+		r->compute.optical_flow.repeat_count = 0;
+		r->compute.optical_flow.flow_valid = false;
+		r->compute.optical_flow.active_flow_scale = 0.0f;
+
+		for (uint32_t i = 0; i < r->view_count; ++i) {
+			r->compute.optical_flow.hist_poses[curr][i] = src_poses[i];
+			r->compute.optical_flow.hist_fovs[curr][i] = src_fovs[i];
+
+			struct optical_flow_push_constants pc = {0};
+			math_matrix_4x4_identity(&pc.rot_prev_from_curr);
+			pc.rect[0] = src_norm_rects[i].x;
+			pc.rect[1] = src_norm_rects[i].y;
+			pc.rect[2] = src_norm_rects[i].w;
+			pc.rect[3] = src_norm_rects[i].h;
+
+			pc.params[0] = (float)RENDER_OPTICAL_FLOW_FINE_DIM;
+			pc.params[1] = (float)RENDER_OPTICAL_FLOW_FINE_DIM;
+			dispatch_optical_flow_pass( //
+			    render,                 //
+			    r->compute.optical_flow.luma_pipeline,
+			    src_image_views[i], mock_view, mock_view,
+			    r->compute.optical_flow.views[i].luma_fine[curr].image,
+			    r->compute.optical_flow.views[i].luma_fine[curr].view,
+			    RENDER_OPTICAL_FLOW_FINE_DIM, &pc);
+
+			pc.params[0] = (float)RENDER_OPTICAL_FLOW_COARSE_DIM;
+			pc.params[1] = (float)RENDER_OPTICAL_FLOW_COARSE_DIM;
+			dispatch_optical_flow_pass( //
+			    render,                 //
+			    r->compute.optical_flow.luma_pipeline,
+			    src_image_views[i], mock_view, mock_view,
+			    r->compute.optical_flow.views[i].luma_coarse[curr].image,
+			    r->compute.optical_flow.views[i].luma_coarse[curr].view,
+			    RENDER_OPTICAL_FLOW_COARSE_DIM, &pc);
+		}
+		return;
+	}
+
+	// Repeated app frame: estimate once on repeat_count == 1, extrapolate smoothly up to repeat 3.
+	r->compute.optical_flow.repeat_count++;
+	uint32_t rep = r->compute.optical_flow.repeat_count;
+	if (!r->compute.optical_flow.has_prev || !r->compute.optical_flow.has_curr ||
+	    r->compute.optical_flow.dt_app_ns <= 0 || rep > 3) {
+		r->compute.optical_flow.active_flow_scale = 0.0f;
+		return;
+	}
+
+	uint32_t prev = curr ^ 1;
+	if (rep == 1) {
+		for (uint32_t i = 0; i < r->view_count; ++i) {
+			struct render_optical_flow_view *rv = &r->compute.optical_flow.views[i];
+			struct xrt_normalized_rect pre_rect = {0};
+			render_calc_uv_to_tangent_lengths_rect(&r->compute.optical_flow.hist_fovs[curr][i], &pre_rect);
+
+			struct optical_flow_push_constants pc = {0};
+			render_calc_time_warp_matrix(&r->compute.optical_flow.hist_poses[prev][i],
+			                             &r->compute.optical_flow.hist_fovs[prev][i],
+			                             &r->compute.optical_flow.hist_poses[curr][i],
+			                             &pc.rot_prev_from_curr);
+			pc.rect[0] = pre_rect.x;
+			pc.rect[1] = pre_rect.y;
+			pc.rect[2] = pre_rect.w;
+			pc.rect[3] = pre_rect.h;
+
+			// Coarse search (64x64, radius 5)
+			pc.params[0] = (float)RENDER_OPTICAL_FLOW_COARSE_DIM;
+			pc.params[1] = (float)RENDER_OPTICAL_FLOW_COARSE_DIM;
+			pc.params[2] = 5.0f;
+			pc.params[3] = 0.0f;
+			dispatch_optical_flow_pass(render, r->compute.optical_flow.estimate_pipeline,
+			                           rv->luma_coarse[curr].view, rv->luma_coarse[prev].view,
+			                           mock_view, rv->flow_coarse.image, rv->flow_coarse.view,
+			                           RENDER_OPTICAL_FLOW_COARSE_DIM, &pc);
+
+			// Fine refinement (256x256, radius 2)
+			pc.params[0] = (float)RENDER_OPTICAL_FLOW_FINE_DIM;
+			pc.params[1] = (float)RENDER_OPTICAL_FLOW_FINE_DIM;
+			pc.params[2] = 2.0f;
+			pc.params[3] = 1.0f;
+			dispatch_optical_flow_pass(render, r->compute.optical_flow.estimate_pipeline,
+			                           rv->luma_fine[curr].view, rv->luma_fine[prev].view,
+			                           rv->flow_coarse.view, rv->flow_fine.image, rv->flow_fine.view,
+			                           RENDER_OPTICAL_FLOW_FINE_DIM, &pc);
+
+			// Spatial edge-aware smooth (256x256)
+			pc.params[2] = 0.0f;
+			pc.params[3] = 0.0f;
+			dispatch_optical_flow_pass(render, r->compute.optical_flow.smooth_pipeline,
+			                           rv->flow_fine.view, mock_view, mock_view,
+			                           rv->flow_smooth.image, rv->flow_smooth.view,
+			                           RENDER_OPTICAL_FLOW_FINE_DIM, &pc);
+		}
+		r->compute.optical_flow.flow_valid = true;
+	}
+
+	float alpha = (float)(now_ns - r->compute.optical_flow.last_new_frame_ns) /
+	              (float)r->compute.optical_flow.dt_app_ns;
+	if (alpha < 0.0f) {
+		alpha = 0.0f;
+	} else if (alpha > 0.85f) {
+		alpha = 0.85f;
+	}
+	r->compute.optical_flow.active_flow_scale = r->compute.optical_flow.flow_valid ? (alpha * strength) : 0.0f;
+}
+
 void
 render_compute_clear(struct render_compute *render,
                      VkImage target_image,
@@ -903,12 +1242,14 @@ render_compute_clear(struct render_compute *render,
 	VkSampler src_samplers[XRT_MAX_VIEWS];
 	VkImageView src_image_views[XRT_MAX_VIEWS];
 	VkSampler distortion_samplers[3 * XRT_MAX_VIEWS];
+	VkImageView flow_image_views[XRT_MAX_VIEWS];
 	for (uint32_t i = 0; i < render->r->view_count; ++i) {
 		src_samplers[i] = sampler;
 		src_image_views[i] = r->mock.color.image_view;
 		distortion_samplers[3 * i + 0] = sampler;
 		distortion_samplers[3 * i + 1] = sampler;
 		distortion_samplers[3 * i + 2] = sampler;
+		flow_image_views[i] = r->mock.color.image_view;
 	}
 
 	update_compute_shared_descriptor_set( //
@@ -924,6 +1265,9 @@ render_compute_clear(struct render_compute *render,
 	    r->compute.ubo_binding,           //
 	    r->compute.clear.ubo.buffer,      //
 	    VK_WHOLE_SIZE,                    // ubo_size
+	    r->compute.optical_flow_binding,  //
+	    src_samplers,                     //
+	    flow_image_views,                 //
 	    render->shared_descriptor_set,    // descriptor_set
 	    render->r->view_count);           //
 

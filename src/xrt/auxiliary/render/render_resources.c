@@ -241,12 +241,13 @@ create_compute_distortion_descriptor_set_layout(struct vk_bundle *vk,
                                                 uint32_t distortion_binding,
                                                 uint32_t target_binding,
                                                 uint32_t ubo_binding,
+                                                uint32_t optical_flow_binding,
                                                 uint32_t view_count,
                                                 VkDescriptorSetLayout *out_descriptor_set_layout)
 {
 	VkResult ret;
 
-	VkDescriptorSetLayoutBinding set_layout_bindings[4] = {
+	VkDescriptorSetLayoutBinding set_layout_bindings[5] = {
 	    {
 	        .binding = src_binding,
 	        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -271,6 +272,12 @@ create_compute_distortion_descriptor_set_layout(struct vk_bundle *vk,
 	        .descriptorCount = 1,
 	        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
 	    },
+	    {
+	        .binding = optical_flow_binding,
+	        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+	        .descriptorCount = view_count,
+	        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+	    },
 	};
 
 	VkDescriptorSetLayoutCreateInfo set_layout_info = {
@@ -290,6 +297,163 @@ create_compute_distortion_descriptor_set_layout(struct vk_bundle *vk,
 	*out_descriptor_set_layout = descriptor_set_layout;
 
 	return VK_SUCCESS;
+}
+
+XRT_CHECK_RESULT static bool
+create_optical_flow_image(struct vk_bundle *vk,
+                          uint32_t dim,
+                          struct render_optical_flow_image *out,
+                          const char *name)
+{
+	VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
+	VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+	VkExtent2D extent = {.width = dim, .height = dim};
+
+	VkResult ret = vk_create_image_simple( //
+	    vk,                                //
+	    extent,                            //
+	    format,                            //
+	    usage,                             //
+	    &out->memory,                      //
+	    &out->image);                      //
+	VK_CHK_WITH_RET(ret, "vk_create_image_simple", false);
+	VK_NAME_DEVICE_MEMORY(vk, out->memory, name);
+	VK_NAME_IMAGE(vk, out->image, name);
+
+	VkImageSubresourceRange subresource_range = {
+	    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+	    .baseMipLevel = 0,
+	    .levelCount = 1,
+	    .baseArrayLayer = 0,
+	    .layerCount = 1,
+	};
+
+	ret = vk_create_view(          //
+	    vk,                        //
+	    out->image,                //
+	    VK_IMAGE_VIEW_TYPE_2D,     //
+	    format,                    //
+	    subresource_range,         //
+	    &out->view);               //
+	VK_CHK_WITH_RET(ret, "vk_create_view", false);
+	VK_NAME_IMAGE_VIEW(vk, out->view, name);
+
+	return true;
+}
+
+static void
+destroy_optical_flow_image(struct vk_bundle *vk, struct render_optical_flow_image *img)
+{
+	D(ImageView, img->view);
+	D(Image, img->image);
+	DF(Memory, img->memory);
+}
+
+static void
+destroy_optical_flow_resources(struct render_resources *r)
+{
+	struct vk_bundle *vk = r->vk;
+
+	D(Pipeline, r->compute.optical_flow.smooth_pipeline);
+	D(Pipeline, r->compute.optical_flow.estimate_pipeline);
+	D(Pipeline, r->compute.optical_flow.luma_pipeline);
+	D(PipelineLayout, r->compute.optical_flow.pipeline_layout);
+	D(DescriptorSetLayout, r->compute.optical_flow.descriptor_set_layout);
+
+	for (uint32_t v = 0; v < ARRAY_SIZE(r->compute.optical_flow.views); v++) {
+		struct render_optical_flow_view *rv = &r->compute.optical_flow.views[v];
+		for (uint32_t s = 0; s < 2; s++) {
+			destroy_optical_flow_image(vk, &rv->luma_fine[s]);
+			destroy_optical_flow_image(vk, &rv->luma_coarse[s]);
+		}
+		destroy_optical_flow_image(vk, &rv->flow_coarse);
+		destroy_optical_flow_image(vk, &rv->flow_fine);
+		destroy_optical_flow_image(vk, &rv->flow_smooth);
+	}
+}
+
+XRT_CHECK_RESULT static bool
+init_optical_flow_resources(struct render_resources *r)
+{
+	struct vk_bundle *vk = r->vk;
+	VkResult ret;
+
+	VkDescriptorSetLayoutBinding bindings[4] = {
+	    {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
+	    {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
+	    {.binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
+	    {.binding = 3, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT},
+	};
+	VkDescriptorSetLayoutCreateInfo dsl_info = {
+	    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+	    .bindingCount = ARRAY_SIZE(bindings),
+	    .pBindings = bindings,
+	};
+	ret = vk->vkCreateDescriptorSetLayout(vk->device, &dsl_info, NULL, &r->compute.optical_flow.descriptor_set_layout);
+	VK_CHK_WITH_RET(ret, "vkCreateDescriptorSetLayout(optical_flow)", false);
+	VK_NAME_DESCRIPTOR_SET_LAYOUT(vk, r->compute.optical_flow.descriptor_set_layout,
+	                              "render_resources optical_flow descriptor set layout");
+
+	VkPushConstantRange push_range = {
+	    .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+	    .offset = 0,
+	    .size = 96,
+	};
+	VkPipelineLayoutCreateInfo pl_info = {
+	    .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+	    .setLayoutCount = 1,
+	    .pSetLayouts = &r->compute.optical_flow.descriptor_set_layout,
+	    .pushConstantRangeCount = 1,
+	    .pPushConstantRanges = &push_range,
+	};
+	ret = vk->vkCreatePipelineLayout(vk->device, &pl_info, NULL, &r->compute.optical_flow.pipeline_layout);
+	VK_CHK_WITH_RET(ret, "vkCreatePipelineLayout(optical_flow)", false);
+	VK_NAME_PIPELINE_LAYOUT(vk, r->compute.optical_flow.pipeline_layout,
+	                        "render_resources optical_flow pipeline layout");
+
+	struct
+	{
+		VkShaderModule shader;
+		VkPipeline *out;
+		const char *name;
+	} pipes[3] = {
+	    {r->shaders->optical_flow_luma_comp, &r->compute.optical_flow.luma_pipeline, "optical_flow_luma"},
+	    {r->shaders->optical_flow_estimate_comp, &r->compute.optical_flow.estimate_pipeline, "optical_flow_estimate"},
+	    {r->shaders->optical_flow_smooth_comp, &r->compute.optical_flow.smooth_pipeline, "optical_flow_smooth"},
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(pipes); i++) {
+		ret = vk_create_compute_pipeline(                //
+		    vk,                                          //
+		    r->pipeline_cache,                           //
+		    pipes[i].shader,                             //
+		    r->compute.optical_flow.pipeline_layout,     //
+		    NULL,                                        //
+		    pipes[i].out);                               //
+		VK_CHK_WITH_RET(ret, pipes[i].name, false);
+		VK_NAME_PIPELINE(vk, *pipes[i].out, pipes[i].name);
+	}
+
+	for (uint32_t v = 0; v < r->view_count; v++) {
+		struct render_optical_flow_view *rv = &r->compute.optical_flow.views[v];
+		for (uint32_t s = 0; s < 2; s++) {
+			if (!create_optical_flow_image(vk, RENDER_OPTICAL_FLOW_FINE_DIM, &rv->luma_fine[s],
+			                               "optical_flow luma_fine") ||
+			    !create_optical_flow_image(vk, RENDER_OPTICAL_FLOW_COARSE_DIM, &rv->luma_coarse[s],
+			                               "optical_flow luma_coarse")) {
+				return false;
+			}
+		}
+		if (!create_optical_flow_image(vk, RENDER_OPTICAL_FLOW_COARSE_DIM, &rv->flow_coarse,
+		                               "optical_flow flow_coarse") ||
+		    !create_optical_flow_image(vk, RENDER_OPTICAL_FLOW_FINE_DIM, &rv->flow_fine,
+		                               "optical_flow flow_fine") ||
+		    !create_optical_flow_image(vk, RENDER_OPTICAL_FLOW_FINE_DIM, &rv->flow_smooth,
+		                               "optical_flow flow_smooth")) {
+			return false;
+		}
+	}
+
+	return true;
 }
 
 /*
@@ -456,6 +620,7 @@ render_resources_init(struct render_resources *r,
 	r->compute.distortion_binding = 1;
 	r->compute.target_binding = 2;
 	r->compute.ubo_binding = 3;
+	r->compute.optical_flow_binding = 4;
 
 	r->compute.layer.image_array_size =
 	    MIN(vk->limits.max_per_stage_descriptor_sampled_images, RENDER_MAX_IMAGES_SIZE);
@@ -744,12 +909,13 @@ render_resources_init(struct render_resources *r,
 
 	const uint32_t compute_descriptor_count = //
 	    1 +                                   // Shared/distortion run(s).
-	    RENDER_MAX_LAYER_RUNS_COUNT(r);       // Layer shader run(s).
+	    RENDER_MAX_LAYER_RUNS_COUNT(r) +      // Layer shader run(s).
+	    5 * RENDER_MAX_LAYER_RUNS_COUNT(r);   // Optical-flow dispatches (up to 5 per view).
 
 	struct vk_descriptor_pool_info compute_pool_info = {
 	    .uniform_per_descriptor_count = 1,
 	    // layer images
-	    .sampler_per_descriptor_count = r->compute.layer.image_array_size + RENDER_DISTORTION_IMAGES_COUNT(r),
+	    .sampler_per_descriptor_count = r->compute.layer.image_array_size + RENDER_DISTORTION_IMAGES_COUNT(r) + XRT_MAX_VIEWS,
 	    .storage_image_per_descriptor_count = 1,
 	    .storage_buffer_per_descriptor_count = 0,
 	    .descriptor_count = compute_descriptor_count,
@@ -860,6 +1026,7 @@ render_resources_init(struct render_resources *r,
 	    r->compute.distortion_binding,                     // distortion_binding,
 	    r->compute.target_binding,                         // target_binding,
 	    r->compute.ubo_binding,                            // ubo_binding,
+	    r->compute.optical_flow_binding,                   // optical_flow_binding,
 	    r->view_count,                                     // view_count
 	    &r->compute.distortion.descriptor_set_layout);     // out_descriptor_set_layout
 	VK_CHK_WITH_RET(ret, "create_compute_distortion_descriptor_set_layout", false);
@@ -965,6 +1132,10 @@ render_resources_init(struct render_resources *r,
 	    &r->compute.clear.ubo); // buffer
 	VK_CHK_WITH_RET(ret, "render_buffer_map", false);
 
+	if (!init_optical_flow_resources(r)) {
+		return false;
+	}
+
 
 	/*
 	 * Compute distortion textures, not created until later.
@@ -1065,6 +1236,8 @@ render_resources_fini(struct render_resources *r)
 	D(PipelineLayout, r->compute.distortion.pipeline_layout);
 
 	D(Pipeline, r->compute.clear.pipeline);
+
+	destroy_optical_flow_resources(r);
 
 	render_distortion_images_fini(r);
 	render_buffer_fini(vk, &r->compute.clear.ubo);
