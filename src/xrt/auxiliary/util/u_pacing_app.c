@@ -20,6 +20,7 @@
 
 #include <stdio.h>
 #include <assert.h>
+#include <strings.h>
 
 DEBUG_GET_ONCE_LOG_OPTION(log_level, "U_PACING_APP_LOG", U_LOGGING_WARN)
 DEBUG_GET_ONCE_FLOAT_OPTION(min_app_time_ms, "U_PACING_APP_MIN_TIME_MS", 1.0f)
@@ -66,6 +67,24 @@ DEBUG_GET_ONCE_BOOL_OPTION(align_predicted_display_time_to_app_period,
  * option is enabled.
  */
 #define IMMEDIATE_WAIT_FRAME_RETURN_MARGIN_NS U_TIME_HALF_MS_IN_NS
+
+/*!
+ * Hysteresis parameters for Smart Smoothing (half-rate ATW lock):
+ * engage after sustained >95% pipelined frame load, disengage only after
+ * sustained <80% load so apps near budget do not flicker between full and half rate.
+ */
+#define SMART_SMOOTHING_ENGAGE_NUM 95
+#define SMART_SMOOTHING_DISENGAGE_NUM 80
+#define SMART_SMOOTHING_DEN 100
+#define SMART_SMOOTHING_ENGAGE_FRAMES 6
+#define SMART_SMOOTHING_DISENGAGE_FRAMES 45
+
+enum u_pa_smart_smoothing_mode
+{
+	U_PA_SMART_SMOOTHING_OFF = 0,
+	U_PA_SMART_SMOOTHING_AUTO = 1,
+	U_PA_SMART_SMOOTHING_FORCE = 2,
+};
 
 enum u_pa_state
 {
@@ -172,6 +191,14 @@ struct pacing_app
 	} last_input;
 
 	int64_t last_returned_ns;
+
+	struct
+	{
+		enum u_pa_smart_smoothing_mode mode;
+		bool active;
+		uint32_t over_budget_frames;
+		uint32_t under_budget_frames;
+	} smart_smoothing;
 };
 
 
@@ -288,6 +315,74 @@ total_app_and_compositor_time_ns(const struct pacing_app *pa)
 	return total_app_time_ns(pa) + total_compositor_time_ns(pa);
 }
 
+static enum u_pa_smart_smoothing_mode
+parse_smart_smoothing_mode(void)
+{
+	char storage[DEBUG_CHAR_STORAGE_SIZE];
+	const char *val = debug_get_option(storage, ARRAY_SIZE(storage), "XRT_SMART_SMOOTHING", "off");
+	if (val == NULL) {
+		return U_PA_SMART_SMOOTHING_OFF;
+	}
+
+	if (strcasecmp(val, "auto") == 0 || strcmp(val, "1") == 0) {
+		return U_PA_SMART_SMOOTHING_AUTO;
+	}
+	if (strcasecmp(val, "force") == 0 || strcasecmp(val, "on") == 0 || strcasecmp(val, "always") == 0 ||
+	    strcmp(val, "2") == 0) {
+		return U_PA_SMART_SMOOTHING_FORCE;
+	}
+
+	return U_PA_SMART_SMOOTHING_OFF;
+}
+
+static void
+update_smart_smoothing(struct pacing_app *pa)
+{
+	if (pa->smart_smoothing.mode != U_PA_SMART_SMOOTHING_AUTO) {
+		return;
+	}
+
+	int64_t display_period_ns = display_period(pa);
+	if (display_period_ns <= 0) {
+		return;
+	}
+
+	int64_t cpu_draw_ns = pa->app.cpu_time_ns + pa->app.draw_time_ns;
+	int64_t pipelined_ns = cpu_draw_ns > pa->app.gpu_time_ns ? cpu_draw_ns : pa->app.gpu_time_ns;
+	int64_t load_ns = pipelined_ns + total_compositor_time_ns(pa);
+
+	int64_t engage_thresh_ns = (display_period_ns * SMART_SMOOTHING_ENGAGE_NUM) / SMART_SMOOTHING_DEN;
+	int64_t disengage_thresh_ns = (display_period_ns * SMART_SMOOTHING_DISENGAGE_NUM) / SMART_SMOOTHING_DEN;
+
+	if (!pa->smart_smoothing.active) {
+		if (load_ns > engage_thresh_ns) {
+			pa->smart_smoothing.over_budget_frames++;
+			if (pa->smart_smoothing.over_budget_frames >= SMART_SMOOTHING_ENGAGE_FRAMES) {
+				pa->smart_smoothing.active = true;
+				pa->smart_smoothing.over_budget_frames = 0;
+				pa->smart_smoothing.under_budget_frames = 0;
+				U_LOG_I("Smart Smoothing engaged (session %" PRIi64 "): load %.2fms > %.2fms",
+				        pa->session_id, time_ns_to_ms_f(load_ns), time_ns_to_ms_f(display_period_ns));
+			}
+		} else {
+			pa->smart_smoothing.over_budget_frames = 0;
+		}
+	} else {
+		if (load_ns < disengage_thresh_ns) {
+			pa->smart_smoothing.under_budget_frames++;
+			if (pa->smart_smoothing.under_budget_frames >= SMART_SMOOTHING_DISENGAGE_FRAMES) {
+				pa->smart_smoothing.active = false;
+				pa->smart_smoothing.over_budget_frames = 0;
+				pa->smart_smoothing.under_budget_frames = 0;
+				U_LOG_I("Smart Smoothing disengaged (session %" PRIi64 "): load %.2fms < %.2fms",
+				        pa->session_id, time_ns_to_ms_f(load_ns), time_ns_to_ms_f(disengage_thresh_ns));
+			}
+		} else {
+			pa->smart_smoothing.under_budget_frames = 0;
+		}
+	}
+}
+
 static int64_t
 calc_app_period(const struct pacing_app *pa, int64_t display_period_ns)
 {
@@ -300,7 +395,7 @@ calc_app_period(const struct pacing_app *pa, int64_t display_period_ns)
 	 * period, aka the compositor's frame period. This will use more power.
 	 */
 	if (debug_get_bool_option_use_min_frame_period()) {
-		return app_period_ns;
+		return pa->smart_smoothing.active ? display_period_ns * 2 : app_period_ns;
 	}
 
 	while (pa->app.cpu_time_ns > app_period_ns) {
@@ -313,6 +408,10 @@ calc_app_period(const struct pacing_app *pa, int64_t display_period_ns)
 
 	while (pa->app.gpu_time_ns > app_period_ns) {
 		app_period_ns += display_period_ns;
+	}
+
+	if (pa->smart_smoothing.active && app_period_ns < display_period_ns * 2) {
+		app_period_ns = display_period_ns * 2;
 	}
 
 	return app_period_ns;
@@ -328,15 +427,22 @@ predict_display_time(const struct pacing_app *pa, int64_t now_ns, int64_t displa
 	// Start from the last time that the driver displayed something.
 	int64_t val = last_sample_displayed(pa);
 
-	// Return a time after the last returned display time. Add half the
-	// display period to the comparison for robustness when the last display
-	// time shifts slightly with respect to the last sample.
-	while (val <= last_return_predicted_display(pa) + (app_period_ns / 2)) {
-		val += app_period_ns;
+	// Return a time after the last returned display time.
+	if (pa->smart_smoothing.active && last_return_predicted_display(pa) > 0) {
+		// Step by display_period_ns so an intermediate ATW sample cannot shift cadence by an extra vsync.
+		while (val <= last_return_predicted_display(pa) + app_period_ns - (display_period_ns / 2)) {
+			val += display_period_ns;
+		}
+	} else {
+		// Add half the period to the comparison for robustness when the last display
+		// time shifts slightly with respect to the last sample.
+		while (val <= last_return_predicted_display(pa) + (app_period_ns / 2)) {
+			val += app_period_ns;
+		}
 	}
 
 	int64_t period_ns;
-	if (debug_get_bool_option_align_predicted_display_time_to_app_period()) {
+	if (pa->smart_smoothing.active || debug_get_bool_option_align_predicted_display_time_to_app_period()) {
 		period_ns = app_period_ns;
 	} else {
 		period_ns = display_period_ns;
@@ -666,6 +772,8 @@ pa_mark_gpu_done(struct u_pacing_app *upa, int64_t frame_id, int64_t when_ns)
 	do_iir_filter(&pa->app.draw_time_ns, IIR_ALPHA_LT, IIR_ALPHA_GT, diff_draw_ns);
 	do_iir_filter(&pa->app.gpu_time_ns, IIR_ALPHA_LT, IIR_ALPHA_GT, diff_gpu_ns);
 
+	update_smart_smoothing(pa);
+
 	// Write out metrics and tracing data.
 	do_metrics(pa, f, false);
 	do_tracing(pa, f);
@@ -760,6 +868,13 @@ pa_create(int64_t session_id, struct u_pacing_app **out_upa)
 	pa->app.cpu_time_ns = U_TIME_1MS_IN_NS * 2;
 	pa->app.draw_time_ns = U_TIME_1MS_IN_NS * 2;
 
+	pa->smart_smoothing.mode = parse_smart_smoothing_mode();
+	pa->smart_smoothing.active = (pa->smart_smoothing.mode == U_PA_SMART_SMOOTHING_FORCE);
+	if (pa->smart_smoothing.mode != U_PA_SMART_SMOOTHING_OFF) {
+		U_LOG_I("Smart Smoothing (session %" PRIi64 "): mode=%s", session_id,
+		        pa->smart_smoothing.mode == U_PA_SMART_SMOOTHING_FORCE ? "force" : "auto");
+	}
+
 	pa->min_margin_ms = (struct u_var_draggable_f32){
 	    .val = debug_get_float_option_min_margin_ms(),
 	    .min = 1.0, // This can never be negative.
@@ -786,6 +901,7 @@ pa_create(int64_t session_id, struct u_pacing_app **out_upa)
 	u_var_add_ro_i64_ns(pa, &pa->app.cpu_time_ns, "CPU time");
 	u_var_add_ro_i64_ns(pa, &pa->app.draw_time_ns, "Draw time");
 	u_var_add_ro_i64_ns(pa, &pa->app.gpu_time_ns, "GPU time");
+	u_var_add_bool(pa, &pa->smart_smoothing.active, "Smart Smoothing active");
 
 	*out_upa = &pa->base;
 

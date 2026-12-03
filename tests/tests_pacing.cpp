@@ -14,6 +14,7 @@
 
 #include <iostream>
 #include <chrono>
+#include <cstdlib>
 #include <sstream>
 #include <iomanip>
 #include <queue>
@@ -401,4 +402,167 @@ TEST_CASE("u_pacing_compositor_fake")
 		}
 	}
 	u_pc_destroy(&upc);
+}
+
+namespace {
+struct ScopedEnvVar
+{
+	const char *name;
+	explicit ScopedEnvVar(const char *n, const char *val) : name(n)
+	{
+		if (val != nullptr) {
+			setenv(name, val, 1);
+		} else {
+			unsetenv(name);
+		}
+	}
+	~ScopedEnvVar()
+	{
+		unsetenv(name);
+	}
+};
+
+struct AppFrameResult
+{
+	int64_t predicted_display_time_ns;
+	int64_t predicted_display_period_ns;
+};
+
+static AppFrameResult
+runSimulatedAppFrame(u_pacing_app *upa,
+                     MockClock &clock,
+                     int64_t vsync_epoch_ns,
+                     int64_t display_period_ns,
+                     int64_t comp_extra_ns,
+                     unanoseconds cpu_time,
+                     unanoseconds draw_time,
+                     unanoseconds gpu_time,
+                     bool force_odd_vsync_sample = false,
+                     int64_t prev_disp_ns = 0)
+{
+	int64_t sample_disp_ns = vsync_epoch_ns;
+	if (force_odd_vsync_sample && prev_disp_ns > 0) {
+		// Simulate an intermediate ATW frame reported by u_pa_info between app frames.
+		sample_disp_ns = prev_disp_ns + display_period_ns;
+	} else {
+		while (sample_disp_ns <= clock.now() + comp_extra_ns) {
+			sample_disp_ns += display_period_ns;
+		}
+	}
+	u_pa_info(upa, sample_disp_ns, display_period_ns, comp_extra_ns);
+
+	int64_t frame_id = 0;
+	int64_t wake_up_ns = 0;
+	int64_t pred_disp_ns = 0;
+	int64_t pred_period_ns = 0;
+	u_pa_predict(upa, clock.now(), &frame_id, &wake_up_ns, &pred_disp_ns, &pred_period_ns);
+
+	if (wake_up_ns > clock.now()) {
+		clock.advance_to(wake_up_ns);
+	}
+	u_pa_mark_point(upa, frame_id, U_TIMING_POINT_WAKE_UP, clock.now());
+
+	clock.advance(cpu_time);
+	u_pa_mark_point(upa, frame_id, U_TIMING_POINT_BEGIN, clock.now());
+
+	clock.advance(draw_time);
+	int64_t delivered_ns = clock.now();
+	u_pa_mark_delivered(upa, frame_id, delivered_ns, pred_disp_ns);
+	u_pa_mark_gpu_done(upa, frame_id, delivered_ns + gpu_time.count());
+
+	return {pred_disp_ns, pred_period_ns};
+}
+} // namespace
+
+TEST_CASE("u_pacing_app_smart_smoothing")
+{
+	static constexpr int64_t display_period_ns = 11'111'111; // 90 Hz
+	static constexpr int64_t comp_extra_ns = 2'000'000;      // 2 ms compositor work
+
+	u_pacing_app_factory *upaf = nullptr;
+	REQUIRE(XRT_SUCCESS == u_pa_factory_create(&upaf));
+	REQUIRE(upaf != nullptr);
+
+	MockClock clock;
+	clock.advance(100ms);
+	const int64_t vsync_epoch_ns = clock.now();
+
+	SECTION("off (default)")
+	{
+		ScopedEnvVar env("XRT_SMART_SMOOTHING", nullptr);
+		u_pacing_app *upa = nullptr;
+		u_paf_create(upaf, &upa);
+		REQUIRE(upa != nullptr);
+
+		for (int i = 0; i < 10; ++i) {
+			auto res = runSimulatedAppFrame(upa, clock, vsync_epoch_ns, display_period_ns, comp_extra_ns,
+			                                1ms, 1ms, 2ms);
+			CHECK(res.predicted_display_period_ns == display_period_ns);
+		}
+
+		u_pa_destroy(&upa);
+	}
+
+	SECTION("force half-rate phase lock")
+	{
+		ScopedEnvVar env("XRT_SMART_SMOOTHING", "force");
+		u_pacing_app *upa = nullptr;
+		u_paf_create(upaf, &upa);
+		REQUIRE(upa != nullptr);
+
+		int64_t prev_disp_ns = 0;
+		for (int i = 0; i < 10; ++i) {
+			// Feed intermediate odd ATW vsync samples after frame 0 to verify phase lock holds 2x cadence.
+			auto res = runSimulatedAppFrame(upa, clock, vsync_epoch_ns, display_period_ns, comp_extra_ns,
+			                                1ms, 1ms, 2ms, i > 0, prev_disp_ns);
+			CHECK(res.predicted_display_period_ns == 2 * display_period_ns);
+			if (i > 0) {
+				CHECK(res.predicted_display_time_ns - prev_disp_ns == 2 * display_period_ns);
+			}
+			prev_disp_ns = res.predicted_display_time_ns;
+		}
+
+		u_pa_destroy(&upa);
+	}
+
+	SECTION("auto hysteresis")
+	{
+		ScopedEnvVar env("XRT_SMART_SMOOTHING", "auto");
+		u_pacing_app *upa = nullptr;
+		u_paf_create(upaf, &upa);
+		REQUIRE(upa != nullptr);
+
+		// 1. Light app starts at 1x display period.
+		AppFrameResult res{};
+		for (int i = 0; i < 10; ++i) {
+			res = runSimulatedAppFrame(upa, clock, vsync_epoch_ns, display_period_ns, comp_extra_ns,
+			                           1ms, 1ms, 2ms);
+			CHECK(res.predicted_display_period_ns == display_period_ns);
+		}
+
+		// 2. Heavy GPU load (>95% of 11.11ms with compositor) engages half-rate lock after hysteresis.
+		for (int i = 0; i < 15; ++i) {
+			res = runSimulatedAppFrame(upa, clock, vsync_epoch_ns, display_period_ns, comp_extra_ns,
+			                           2ms, 3ms, 9500us);
+		}
+		CHECK(res.predicted_display_period_ns == 2 * display_period_ns);
+
+		// 3. Brief dip back to light frames stays locked (no immediate flicker).
+		for (int i = 0; i < 10; ++i) {
+			res = runSimulatedAppFrame(upa, clock, vsync_epoch_ns, display_period_ns, comp_extra_ns,
+			                           1ms, 1ms, 2ms);
+			CHECK(res.predicted_display_period_ns == 2 * display_period_ns);
+		}
+
+		// 4. Sustained light load (<80% budget for 45 frames + IIR settle) cleanly disengages back to 1x.
+		for (int i = 0; i < 55; ++i) {
+			res = runSimulatedAppFrame(upa, clock, vsync_epoch_ns, display_period_ns, comp_extra_ns,
+			                           1ms, 1ms, 2ms);
+		}
+		CHECK(res.predicted_display_period_ns == display_period_ns);
+
+		u_pa_destroy(&upa);
+	}
+
+	u_paf_destroy(&upaf);
 }
