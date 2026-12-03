@@ -9,6 +9,7 @@
 //!   stored setting); the headset restarts at most once per session, and only for a request newer than the
 //!   service's start.
 
+use pimax_protocol::cmd::kv_read::CmdKvRead;
 use pimax_protocol::cmd::{Command, Query};
 use pimax_protocol::device::PimaxSubDevice;
 use pimax_protocol::{CmdResult, CommandDevice, Error, Matcher};
@@ -148,11 +149,21 @@ fn parse_ipd(v: &str) -> Option<f32> {
     (mm.is_finite() && (58.0..=72.0).contains(&mm)).then_some(mm)
 }
 
+/// Read back the level the headset holds in `ld_level`. The write above is acked, but the ack does not
+/// prove the level was accepted: the device gates the setting on `support_local_dimming_level` and on
+/// the local-dimming equity, so a silent refusal looks exactly like success.
+fn read_local_dimming(cmd: &CommandDevice) -> Option<u8> {
+    let v = cmd.query(&CmdKvRead::new(PimaxSubDevice::Vision, "ld_level")).ok()?;
+    v.first().copied()
+}
+
 pub(super) struct Controls {
     generation: Option<u64>,
     started_ms: u64,
     brightness: Option<u8>,
     local_dimming: Option<u8>,
+    /// One read-back per session when the user never set a level, so the log says what the headset holds.
+    local_dimming_reported: bool,
     ipd_mm: Option<f32>,
     upscale: Option<bool>,
     /// False on models where upscaling showed no effect (Crystal Super series): the setting is ignored there.
@@ -172,6 +183,7 @@ impl Controls {
             started_ms: crate::live::process_started_ms(),
             brightness: None,
             local_dimming: None,
+            local_dimming_reported: false,
             ipd_mm: initial_ipd,
             upscale: upscale_off_at_start.then_some(false),
             upscale_supported,
@@ -200,11 +212,22 @@ impl Controls {
             if self.local_dimming != Some(ld) {
                 match cmd.query(&SetLocalDimming(ld)) {
                     Ok(ack) => {
-                        info!("local dimming {ld} (live), ack {ack:02x?}");
                         self.local_dimming = Some(ld);
+                        match read_local_dimming(cmd) {
+                            Some(rb) if rb == ld => info!("local dimming {ld} (live), device confirms {rb}"),
+                            Some(rb) => warn!("local dimming {ld} (live) ack {ack:02x?}, device reports {rb}"),
+                            None => info!("local dimming {ld} (live), ack {ack:02x?}, read-back failed"),
+                        }
                     }
                     Err(e) => warn!("local dimming {ld} (live) failed: {e}"),
                 }
+            }
+        } else if !self.local_dimming_reported {
+            // No level chosen: say once what the headset is running with, so a support case knows the baseline.
+            self.local_dimming_reported = true;
+            match read_local_dimming(cmd) {
+                Some(rb) => info!("local dimming left at the headset value {rb}"),
+                None => debug!("local dimming not readable on this headset"),
             }
         }
         if let Some(mm) = crate::live::get_str(IPD_ENV).as_deref().and_then(parse_ipd) {
