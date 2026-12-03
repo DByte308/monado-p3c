@@ -6,7 +6,7 @@ use crate::device::tracking::{ControllerHapticFrame, Tracking};
 use crate::util::set_str;
 
 use std::sync::Arc;
-use monado_sys::{u_device_populate_function_pointers, xrt_device, xrt_device_name, xrt_device_type, xrt_input_name, xrt_output, xrt_output_name, xrt_output_value, xrt_output_value_type, xrt_result, xrt_result_t, xrt_space_relation, xrt_space_relation_flags, xrt_tracking_origin};
+use monado_sys::{u_device_populate_function_pointers, xrt_device, xrt_device_name, xrt_device_type, xrt_input_name, xrt_output, xrt_output_name, xrt_output_value, xrt_output_value_type, xrt_pose, xrt_result, xrt_result_t, xrt_space_relation, xrt_space_relation_flags, xrt_tracking_origin};
 
 #[repr(C)]
 pub struct PimaxController {
@@ -16,6 +16,9 @@ pub struct PimaxController {
     hand: Hand,
     tracking: Arc<Tracking>,
     anchor: Option<Arc<Anchor>>,
+    /// Output-side guard against a wrong solve teleporting the controller. Per input: the grip and aim poses carry
+    /// different offsets, so a single shared state would read the ~82 deg between them as a jump every frame.
+    output: std::sync::Mutex<[OutputGuard; 2]>,
 }
 
 impl PimaxController {
@@ -33,6 +36,7 @@ impl PimaxController {
             hand,
             tracking,
             anchor,
+            output: std::sync::Mutex::new([OutputGuard::default(), OutputGuard::default()]),
         });
 
         for (input, name) in me.inputs.iter_mut().zip(inputs::names(hand)) {
@@ -218,9 +222,143 @@ unsafe extern "C" fn get_tracked_pose(
         if let Some(anchor) = &me.anchor {
             anchor.apply(&mut relation);
         }
+        // Last line of defence: a single wrong solve must not teleport the controller across the room. The tracker
+        // already refuses most of them; this catches what slips through after a fusion reset.
+        {
+            let mut guard = me.output.lock().unwrap();
+            guard_pose(&mut guard[grip as usize], &mut relation);
+        }
     }
     unsafe { *out = relation };
     xrt_result::XRT_SUCCESS
+}
+
+/// Timing and filtering state for one of the two pose inputs.
+#[derive(Default)]
+struct OutputGuard {
+    /// The pose actually handed to the app last time, and when.
+    last: Option<(i64, xrt_space_relation)>,
+    /// A jump candidate that is being held back, and how many frames it has persisted.
+    pending: Option<xrt_pose>,
+    hits: u32,
+    /// Consecutive frames whose step was too fast to believe, agreeing with each other or not.
+    far: u32,
+    /// The far pose a confirmed jump is heading for, so the following frames are rate limited instead of each being
+    /// held again (which would step 20 cm every third frame instead of gliding there).
+    confirmed: Option<xrt_pose>,
+}
+
+fn option_f32(name: &str, default: f32) -> f32 {
+    crate::util::option_str(name)
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+/// Fastest a hand can move the controller, m/s. A step faster than this is clamped instead of reported as is.
+fn max_speed() -> f32 {
+    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| option_f32("PIMAX_CTRL_MAX_SPEED", 10.0))
+}
+
+/// A step faster than this is treated as a bad solve: the previous pose is held for up to two more frames, and the
+/// jump is only reported if it keeps agreeing with itself. 0 disables the guard.
+fn jump_speed() -> f32 {
+    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| option_f32("PIMAX_CTRL_JUMP_SPEED", 15.0))
+}
+
+fn dist3(a: &xrt_pose, b: &xrt_pose) -> f32 {
+    let d = [
+        a.position.x - b.position.x,
+        a.position.y - b.position.y,
+        a.position.z - b.position.z,
+    ];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+/// Keeps a wrong solve from moving the reported pose across the room in one frame.
+///
+/// * A step implying more than `jump_speed` is held back: the previous pose is reported for up to two more frames.
+///   If the candidate keeps agreeing with itself it is accepted (a real, if implausible, move); if the next solve
+///   comes back near the previous pose it is dropped and never seen by the app.
+/// * Every accepted step is clamped to `max_speed`, so even an accepted jump is a small, plausible motion.
+///
+/// The returned pose keeps whatever validity and tracked flags the tracker gave it; only the transform is adjusted.
+fn guard_pose(state: &mut OutputGuard, relation: &mut xrt_space_relation) {
+    guard_pose_at(state, relation, crate::util::now_ns());
+}
+
+fn guard_pose_at(state: &mut OutputGuard, relation: &mut xrt_space_relation, now: i64) {
+    let Some((last_ns, last)) = state.last else {
+        state.last = Some((now, *relation));
+        return;
+    };
+    let dt = (now - last_ns) as f32 * 1e-9;
+    if dt <= 0.0 || dt > 0.25 {
+        state.last = Some((now, *relation));
+        state.pending = None;
+        state.hits = 0;
+        state.far = 0;
+        state.confirmed = None;
+        return;
+    }
+
+    let dist = dist3(&last.pose, &relation.pose);
+    let speed = dist / dt;
+    let jump = jump_speed();
+
+    let heading_to_confirmed = state
+        .confirmed
+        .is_some_and(|c| dist3(&c, &relation.pose) <= 0.30);
+    if jump > 0.0 && speed > jump && !heading_to_confirmed {
+        state.far += 1;
+        let same = state.pending.is_some_and(|p| dist3(&p, &relation.pose) <= 0.15);
+        if same {
+            state.hits += 1;
+        } else {
+            state.pending = Some(relation.pose);
+            state.hits = 1;
+        }
+        // Three agreeing frames take the jump; six disagreeing ones give up holding (a solve that will not sit still is
+        // not made better by freezing the controller forever). Either way the step below is rate limited.
+        if !(state.hits >= 3 || state.far >= 6) {
+            relation.pose = last.pose;
+            relation.linear_velocity = monado_sys::xrt_vec3 { x: 0.0, y: 0.0, z: 0.0 };
+            relation.angular_velocity = monado_sys::xrt_vec3 { x: 0.0, y: 0.0, z: 0.0 };
+            state.last = Some((now, *relation));
+            return;
+        }
+        // The jump persisted; take it, but as a rate-limited step rather than the full distance.
+        state.confirmed = Some(relation.pose);
+        state.pending = None;
+        state.hits = 0;
+        state.far = 0;
+    } else {
+        state.pending = None;
+        state.hits = 0;
+        state.far = 0;
+        if !heading_to_confirmed {
+            state.confirmed = None;
+        }
+    }
+
+    let cap = max_speed();
+    if cap > 0.0 && dist > 0.0 && speed > cap {
+        let scale = (cap * dt) / dist;
+        relation.pose.position.x = last.pose.position.x + (relation.pose.position.x - last.pose.position.x) * scale;
+        relation.pose.position.y = last.pose.position.y + (relation.pose.position.y - last.pose.position.y) * scale;
+        relation.pose.position.z = last.pose.position.z + (relation.pose.position.z - last.pose.position.z) * scale;
+        // The velocity that matches the step actually reported, not the one the bad solve claimed.
+        let vel = monado_sys::xrt_space_relation_flags::XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT.0;
+        if relation.relation_flags.0 & vel != 0 {
+            relation.linear_velocity = monado_sys::xrt_vec3 {
+                x: (relation.pose.position.x - last.pose.position.x) / dt,
+                y: (relation.pose.position.y - last.pose.position.y) / dt,
+                z: (relation.pose.position.z - last.pose.position.z) / dt,
+            };
+        }
+    }
+    state.last = Some((now, *relation));
 }
 
 unsafe extern "C" fn destroy(xdev: *mut xrt_device) {
@@ -320,3 +458,4 @@ fn mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
         aw * bw - ax * bx - ay * by - az * bz,
     ]
 }
+

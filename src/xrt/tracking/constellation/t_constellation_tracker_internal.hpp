@@ -432,6 +432,20 @@ public: // Fields
 	{
 		std::optional<DeviceLastPose> last_known_pose;
 
+		/*!
+		 * A solve that is too far from the last known pose, or too far from the head, to be believed on one
+		 * exposure. Later exposures have to agree with it before it is accepted; anything else forgets it.
+		 */
+		struct
+		{
+			bool valid{false};
+			//! Timestamp of the exposure that produced @ref pose; re-solves of one exposure do not count twice.
+			int64_t last_ns{0};
+			uint32_t exposures{0};
+			//! Identity until the first candidate is stored; only read while @ref valid.
+			xrt_pose pose{};
+		} pending_jump;
+
 		struct
 		{
 			//! The latest sequence ID this device was seen at.
