@@ -75,7 +75,7 @@ impl CommandSession {
     pub(super) fn run(&mut self) -> Result<(), Error> {
         while !self.stopping() {
             self.apply_camera_settings()?;
-            self.controls.apply(&self.cmd)?;
+            self.controls.apply(&self.cmd, &self.tracking)?;
             if let Some(f) = self.status_file.as_mut() {
                 f.tick(&self.tracking);
             }

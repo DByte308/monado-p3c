@@ -122,8 +122,17 @@ pub struct Gaze {
     pub at: Instant,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct EyeOrigins {
+    pub left: [f32; 3],
+    pub right: [f32; 3],
+    pub dx_mm: f32,
+    pub at: Instant,
+}
+
 pub struct EyeTracker {
     latest: Mutex<Option<Gaze>>,
+    latest_origins: Mutex<Option<EyeOrigins>>,
     want: AtomicBool,
     touched: Mutex<Option<Instant>>,
     stop: AtomicBool,
@@ -134,6 +143,7 @@ impl EyeTracker {
     pub fn start() -> Arc<Self> {
         let me = Arc::new(Self {
             latest: Mutex::new(None),
+            latest_origins: Mutex::new(None),
             want: AtomicBool::new(false),
             touched: Mutex::new(None),
             stop: AtomicBool::new(false),
@@ -150,6 +160,7 @@ impl EyeTracker {
         self.want.store(on, Ordering::Relaxed);
         if !on {
             *self.latest.lock().unwrap() = None;
+            *self.latest_origins.lock().unwrap() = None;
         }
     }
 
@@ -165,6 +176,11 @@ impl EyeTracker {
     pub fn gaze(&self) -> Option<Gaze> {
         let g = (*self.latest.lock().unwrap())?;
         (g.at.elapsed() < STALE).then_some(g)
+    }
+
+    pub fn origins(&self) -> Option<EyeOrigins> {
+        let o = (*self.latest_origins.lock().unwrap())?;
+        (o.at.elapsed() < STALE).then_some(o)
     }
 
     pub fn shutdown(&self) {
@@ -231,7 +247,9 @@ impl EyeTracker {
         // Once-per-5-s statistics: messages per stream, how many gave a usable gaze, last combined state.
         let (mut n_gaze, mut n_eyes, mut ok_gaze, mut ok_eyes, mut n_out) = (0u32, 0u32, 0u32, 0u32, 0u32);
         let mut last_state: Option<u32> = None;
+        let mut last_origins: ([Option<[f32; 3]>; 2], Option<f32>) = ([None, None], None);
         let mut stats_at = Instant::now();
+        let mut origin_log_at = Instant::now();
         let result = loop {
             if stats_at.elapsed() > Duration::from_secs(5) {
                 debug!(
@@ -239,6 +257,19 @@ impl EyeTracker {
                 );
                 (n_gaze, n_eyes, ok_gaze, ok_eyes, n_out) = (0, 0, 0, 0, 0);
                 stats_at = Instant::now();
+            }
+            if origin_log_at.elapsed() > Duration::from_secs(2) {
+                if let ([Some(l), Some(r)], c29) = last_origins {
+                    let dx = l[0] - r[0];
+                    let dy = l[1] - r[1];
+                    let dz = l[2] - r[2];
+                    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                    debug!(
+                        "eye origins (mm): L [{:.2}, {:.2}, {:.2}] R [{:.2}, {:.2}, {:.2}] | dist_3d={dist:.2} dx={dx:.2} col29={c29:?}",
+                        l[0], l[1], l[2], r[0], r[1], r[2],
+                    );
+                }
+                origin_log_at = Instant::now();
             }
             if self.stop.load(Ordering::Relaxed) || !self.wanted() {
                 break Ok(());
@@ -259,6 +290,18 @@ impl EyeTracker {
                         n_eyes += 1;
                         eyes = eyes_gaze(&cols);
                         ok_eyes += eyes.iter().any(|e| e.is_some()) as u32;
+                        last_origins = eyes_origins(&cols);
+                        if let ([Some(l), Some(r)], _) = last_origins {
+                            let dx = l[0] - r[0];
+                            if dx.is_finite() && (35.0..=85.0).contains(&dx) {
+                                *self.latest_origins.lock().unwrap() = Some(EyeOrigins {
+                                    left: l,
+                                    right: r,
+                                    dx_mm: dx,
+                                    at: Instant::now(),
+                                });
+                            }
+                        }
                     }
                     // Prefer the combined gaze; else the mean of whichever eyes the chip tracks right now.
                     let dir = combined.filter(|(_, t)| t.elapsed() < Duration::from_millis(60)).map(|(d, _)| d).or_else(|| mean_dir(&eyes));
@@ -441,6 +484,21 @@ fn eyes_gaze(cols: &Cols) -> [Option<[f32; 3]>; 2] {
     [one(4, 5), one(10, 11)]
 }
 
+/// Stream 1285: per-eye origin in mm (col 2 left / col 8 right) valid when its flag (col 3 / col 9) is 1,
+/// plus col 29 (candidate chip distance/IPD scalar if present).
+fn eyes_origins(cols: &Cols) -> ([Option<[f32; 3]>; 2], Option<f32>) {
+    let one = |origin_col: u32, flag: u32| {
+        let valid = matches!(col(cols, flag)?.first()?, Val::U2(1));
+        let v = vec3(col(cols, origin_col)?)?;
+        (valid && v.iter().all(|x| x.is_finite())).then_some(v)
+    };
+    let c29 = col(cols, 29).and_then(|vals| match vals.first() {
+        Some(Val::F3(x)) if x.is_finite() => Some(*x),
+        _ => None,
+    });
+    ([one(2, 3), one(8, 9)], c29)
+}
+
 fn mean_dir(eyes: &[Option<[f32; 3]>; 2]) -> Option<[f32; 3]> {
     let mut sum = [0.0f32; 3];
     let mut n = 0;
@@ -494,14 +552,21 @@ struct EyeDevice {
     inputs: Box<[xrt_input; 1]>,
     eye: Arc<EyeTracker>,
     tracking: Arc<Tracking>,
+    anchor: Option<Arc<crate::device::anchor::Anchor>>,
 }
 
-pub fn create_device(origin: *mut xrt_tracking_origin, tracking: Arc<Tracking>, eye: Arc<EyeTracker>) -> *mut xrt_device {
+pub fn create_device(
+    origin: *mut xrt_tracking_origin,
+    tracking: Arc<Tracking>,
+    eye: Arc<EyeTracker>,
+    anchor: Option<Arc<crate::device::anchor::Anchor>>,
+) -> *mut xrt_device {
     let mut me = Box::new(EyeDevice {
         base: unsafe { std::mem::zeroed() },
         inputs: Box::new([unsafe { std::mem::zeroed() }]),
         eye,
         tracking,
+        anchor,
     });
     me.base.name = xrt_device_name::XRT_DEVICE_EYE_GAZE_INTERACTION;
     me.base.device_type = xrt_device_type::XRT_DEVICE_TYPE_EYE_TRACKER;
@@ -542,6 +607,9 @@ unsafe extern "C" fn eye_get_tracked_pose(
         relation.pose = pose_transform(&head, &gaze_pose(&g));
         relation.relation_flags = xrt_space_relation_flags::XRT_SPACE_RELATION_ORIENTATION_VALID_BIT
             | xrt_space_relation_flags::XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT;
+        if let Some(anchor) = &me.anchor {
+            anchor.apply(&mut relation);
+        }
     }
     unsafe { *out = relation };
     xrt_result::XRT_SUCCESS

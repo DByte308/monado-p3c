@@ -1,3 +1,4 @@
+pub(crate) mod auto_ipd;
 pub mod bringup;
 mod calibration;
 mod command;
@@ -7,6 +8,7 @@ mod extras;
 mod log;
 mod status_file;
 pub(crate) mod status;
+pub(crate) mod tap_passthrough;
 pub mod usb_thread;
 mod video;
 pub(crate) mod volume_keys;

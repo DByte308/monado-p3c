@@ -62,6 +62,6 @@ pub fn start_cameras(
     };
     let offset_ns = doc.map_or(0, calibration::camera_time_offset_ns);
     cameras
-        .start(tracking.clone(), offset_ns)
+        .start(tracking.clone(), doc, offset_ns)
         .then_some(cameras)
 }

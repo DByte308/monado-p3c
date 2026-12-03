@@ -2,12 +2,15 @@ mod exposure;
 pub mod camera_settings;
 mod auto_exposure;
 pub mod frame;
+pub mod passthrough;
 mod tap;
 
 use crate::device::tracking::Tracking;
 use crate::util::now_ns;
 use exposure::{IrAutoExposure, VisualAutoExposure};
 use frame::FrameRef;
+use passthrough::PassthroughSink;
+use pimax_protocol::calibration::SlamCalibration;
 use tap::FrameTap;
 use pimax_protocol::camera::{FrameHeader, HEADER_LEN, Kind, USB_PRODUCT};
 
@@ -36,7 +39,7 @@ impl Cameras {
         Some(Self { xfs: finder.xfs, source: None })
     }
 
-    pub fn start(&mut self, tracking: Arc<Tracking>, offset_ns: i64) -> bool {
+    pub fn start(&mut self, tracking: Arc<Tracking>, calibration: Option<&SlamCalibration>, offset_ns: i64) -> bool {
         let visual_sinks = tracking.slam.get().map_or(&[][..], |s| s.cam_sinks()).to_vec();
         let ir_sinks = tracking.constellation.get().map_or(&[][..], |c| c.frame_sinks()).to_vec();
         info!(
@@ -44,6 +47,7 @@ impl Cameras {
             visual_sinks.len(),
             ir_sinks.len()
         );
+        let passthrough = PassthroughSink::open(calibration, tracking.display_in_imu());
         let source = self.source.insert(Box::new(CameraSource {
             base: xrt_frame_sink { push_frame: Some(receive_frame) },
             tracking,
@@ -56,6 +60,7 @@ impl Cameras {
             visual_exposure: VisualAutoExposure::new(),
             ir_exposure: IrAutoExposure,
             tap: FrameTap::new(),
+            passthrough,
         }));
         // The hub has a single layout and its frame rate is set over HID, so any mode will do.
         let started = unsafe {
@@ -113,6 +118,7 @@ struct CameraSource {
     visual_exposure: VisualAutoExposure,
     ir_exposure: IrAutoExposure,
     tap: Option<FrameTap>,
+    passthrough: Option<PassthroughSink>,
 }
 
 unsafe extern "C" fn receive_frame(sink: *mut xrt_frame_sink, captured: *mut xrt_frame) {
@@ -172,6 +178,9 @@ impl CameraSource {
         push_cams(band, &self.visual_sinks);
         if let Some(tap) = &mut self.tap {
             tap.push(timestamp_ns, band);
+        }
+        if let Some(pt) = self.passthrough.as_mut() {
+            pt.push(band, timestamp_ns);
         }
         if !self.visual_sinks.is_empty() && !self.tracking.slam_frames_started.load(Ordering::Relaxed) {
             info!("first slam frame received");

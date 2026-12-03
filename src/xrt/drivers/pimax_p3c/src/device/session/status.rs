@@ -321,6 +321,7 @@ impl OnReport for HmdStatus {
         }
 
         super::volume_keys::on_keys(self.buttons.volume_up(), self.buttons.volume_down());
+        super::tap_passthrough::on_imu(&self.imu, host_ns, device_ns);
         *tracking.hmd_status.lock().unwrap() = Some(Latest {
             status: self,
             timestamp_ns: host_ns,

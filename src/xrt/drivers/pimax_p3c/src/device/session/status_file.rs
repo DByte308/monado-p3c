@@ -72,6 +72,7 @@ impl StatusFile {
             json!({ "connected": connected, "battery_percent": battery_percent })
         };
         let ipd_mm = tracking.ipd_meters().map(|m| (m as f64 * 100_000.0).round() / 100.0);
+        let auto_ipd = tracking.auto_ipd_status.lock().unwrap().clone();
         let unix_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         json!({
             "version": 1,
@@ -82,6 +83,12 @@ impl StatusFile {
             "device_check": self.info.device_check,
             "refresh_hz": self.refresh_hz,
             "ipd_mm": ipd_mm,
+            "auto_ipd": {
+                "state": auto_ipd.state,
+                "at": auto_ipd.at,
+                "target_ipd_mm": auto_ipd.target_ipd_mm,
+                "message": auto_ipd.message,
+            },
             "eye_tracking": {
                 "enabled": option_bool("PIMAX_EYE_TRACKING", true),
                 "calibrated": crate::device::eye::calib_coeffs().is_some(),

@@ -132,7 +132,7 @@ pub fn create(
     };
     me.set_tracking_capabilities(slam_up);
 
-    if slam_up || !controllers.is_empty() {
+    if slam_up || !controllers.is_empty() || option_bool("PIMAX_PASSTHROUGH", false) {
         me.cameras = startup::start_cameras(xp, &tracking, calibration);
     }
 
@@ -140,7 +140,13 @@ pub fn create(
     let mut others = controllers;
     if option_bool("PIMAX_EYE_TRACKING", true) {
         let eye = crate::device::eye::EyeTracker::start();
-        others.push(crate::device::eye::create_device(tracking_origin, tracking.clone(), eye.clone()));
+        let _ = tracking.eye.set(eye.clone());
+        others.push(crate::device::eye::create_device(
+            tracking_origin,
+            tracking.clone(),
+            eye.clone(),
+            anchor.clone(),
+        ));
         me.eye = Some(eye);
     }
     (Box::into_raw(me) as *mut xrt_device, others)
@@ -242,4 +248,5 @@ unsafe extern "C" fn pimax_destroy(xdev: *mut xrt_device) {
     info!("destroy: cameras stopped after {:?}", t.elapsed());
     me.usb_threads.stop();
     info!("destroy: usb threads stopped after {:?}", t.elapsed());
+    crate::device::session::tap_passthrough::shutdown();
 }

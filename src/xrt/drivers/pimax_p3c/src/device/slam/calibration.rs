@@ -21,7 +21,7 @@ pub fn camera_time_offset_ns(doc: &SlamCalibration) -> i64 {
 }
 
 /// In the document's (OpenCV) camera convention, not Monado's.
-fn camera_in_imu(doc: &SlamCalibration, cam: &CameraCalibration) -> xrt_pose {
+pub(crate) fn camera_in_imu(doc: &SlamCalibration, cam: &CameraCalibration) -> xrt_pose {
     let t_imu_cam0 = pose_from_rotation_vector(doc.imu.om_body_cam, doc.imu.t_body_cam);
     let t_cam0_cami = pose_invert(&pose_from_rt(cam.rig_rotation, cam.rig_translation));
     pose_transform(&t_imu_cam0, &t_cam0_cami)

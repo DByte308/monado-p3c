@@ -158,6 +158,7 @@ pub(super) struct Controls {
     /// False on models where upscaling showed no effect (Crystal Super series): the setting is ignored there.
     upscale_supported: bool,
     restarted: bool,
+    auto_ipd: super::auto_ipd::AutoIpd,
 }
 
 impl Controls {
@@ -175,11 +176,13 @@ impl Controls {
             upscale: upscale_off_at_start.then_some(false),
             upscale_supported,
             restarted: false,
+            auto_ipd: super::auto_ipd::AutoIpd::new(),
         }
     }
 
     /// Sends what changed since the last call. Cheap when nothing changed.
-    pub(super) fn apply(&mut self, cmd: &CommandDevice) -> Result<(), Error> {
+    pub(super) fn apply(&mut self, cmd: &CommandDevice, tracking: &crate::device::tracking::Tracking) -> Result<(), Error> {
+        self.auto_ipd.tick(cmd, tracking, &mut self.ipd_mm);
         let generation = crate::live::generation();
         if self.generation == Some(generation) {
             return Ok(());

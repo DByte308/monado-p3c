@@ -9,7 +9,7 @@ use arraydeque::{ArrayDeque, Wrapping};
 use pimax_protocol::status::controller::ControllerStatus;
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use monado_sys::{math_pose_covariance_transform_parent, math_pose_transform, xrt_pose, xrt_pose_covariance, xrt_quat, xrt_space_relation, xrt_space_relation_flags, xrt_vec3};
 
 #[derive(Clone, Copy)]
@@ -40,6 +40,8 @@ pub struct Tracking {
     /// Last reported controller battery percent (0..=100), or `u8::MAX` if unknown.
     pub controller_battery_percent: [AtomicU8; 2],
     controller_haptic_queue: Mutex<ArrayDeque<ControllerHapticFrame, 16, Wrapping>>,
+    pub eye: OnceLock<Arc<crate::device::eye::EyeTracker>>,
+    pub auto_ipd_status: Mutex<crate::device::session::auto_ipd::AutoIpdStatus>,
 }
 
 impl Tracking {
@@ -56,6 +58,8 @@ impl Tracking {
             controller_status: [Mutex::new(None), Mutex::new(None)],
             controller_battery_percent: [AtomicU8::new(u8::MAX), AtomicU8::new(u8::MAX)],
             controller_haptic_queue: Mutex::new(ArrayDeque::new()),
+            eye: OnceLock::new(),
+            auto_ipd_status: Mutex::new(crate::device::session::auto_ipd::AutoIpdStatus::default()),
         }
     }
 
@@ -85,6 +89,10 @@ impl Tracking {
     pub fn ipd_meters(&self) -> Option<f32> {
         let ipd_mm = self.hmd_status.lock().unwrap().as_ref()?.status.ipd_mm;
         (ipd_mm > 0.0).then_some(ipd_mm / 1000.0)
+    }
+
+    pub fn display_in_imu(&self) -> xrt_pose {
+        self.display_in_imu
     }
 
     pub fn slam_pose(&self, at_ns: i64) -> Option<xrt_space_relation> {
