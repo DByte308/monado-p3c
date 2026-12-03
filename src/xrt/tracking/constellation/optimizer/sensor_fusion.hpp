@@ -264,6 +264,9 @@ struct DeviceSolveState
 	 * small sphere around this point so a fast swing cannot throw the device across the room.
 	 */
 	std::optional<xrt_vec3_f64> stale_anchor{std::nullopt};
+
+	//! Set once the damped dead reckon has hit its distance bound, so the pose is no longer reported as tracked.
+	bool coast_bounded{false};
 };
 
 struct Device

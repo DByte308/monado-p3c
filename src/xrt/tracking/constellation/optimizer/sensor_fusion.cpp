@@ -222,6 +222,27 @@ deadReckonMaxCoastMeters()
 	return v;
 }
 
+/*!
+ * How long after the last optical solve the pose may still be reported as POSITION_TRACKED, in seconds past
+ * CONSTELLATION_MAX_DEAD_RECKON_S. The tracked bit means "observed", and during a dead reckon it is an extrapolation:
+ * hold it while the pose is still credible (the hand cannot have gone far, or the coast has not hit its bound), then
+ * drop it so apps can show the loss and stop trusting the position. Override with CONSTELLATION_TRACKED_GRACE_S;
+ * 0 clears it together with the hold.
+ */
+static double
+trackedGraceSeconds()
+{
+	static const double v = [] {
+		const char *e = getenv("CONSTELLATION_TRACKED_GRACE_S");
+		if (e == nullptr) {
+			return 1.5;
+		}
+		double d = atof(e);
+		return d >= 0.0 ? d : 1.5;
+	}();
+	return v;
+}
+
 constexpr bool kOptimizeWorldGravity = false;
 
 /*!
@@ -1328,9 +1349,11 @@ integrateToTimestampHistory(const xrt_vec3_f64 &world_gravity,
                             const std::span<const xrt_imu_sample> imu_samples,
                             CovarianceRelationHistory &relation_history,
                             timepoint_ns optical_ns,
+                            bool have_optical_fix,
                             SensorFusion *fusion)
 {
 	const double max_reckon_s = maxDeadReckonSeconds();
+	const double tracked_grace_s = trackedGraceSeconds();
 	assert(imu_samples.size() > 0);
 
 	const Vector3d gravity_vec = map_vec3_f64(world_gravity);
@@ -1357,7 +1380,12 @@ integrateToTimestampHistory(const xrt_vec3_f64 &world_gravity,
 
 	Vector3d world_velocity = map_vec3_f64(inout_solve.world_velocity);
 	for (const auto &sample : imu_samples) {
-		const bool stale = time_ns_to_s(sample.timestamp_ns - optical_ns) > max_reckon_s;
+		const double since_optical_s = time_ns_to_s(sample.timestamp_ns - optical_ns);
+		const bool stale = since_optical_s > max_reckon_s;
+		// The pose stays "tracked" for a grace window past the hold, and is dropped as soon as the damped coast hits
+		// its bound: at that point it is a guess, not an extrapolation of a believed pose.
+		bool trusted = have_optical_fix && since_optical_s <= max_reckon_s + tracked_grace_s &&
+		               !inout_solve.coast_bounded;
 		const double dt = time_ns_to_s(sample.timestamp_ns - pose_ns);
 		const Vector3d sample_start_position = T_world_device;
 		xrt_imu_sample calibrated_sample{};
@@ -1406,11 +1434,14 @@ integrateToTimestampHistory(const xrt_vec3_f64 &world_gravity,
 					if (travelled > max_coast_m) {
 						T_world_device = anchor + offset * (max_coast_m / travelled);
 						world_velocity = Vector3d::Zero();
+						inout_solve.coast_bounded = true;
+						trusted = false;
 					}
 				}
 			}
 		} else {
 			inout_solve.stale_anchor.reset();
+			inout_solve.coast_bounded = false;
 		}
 
 		xrt_space_relation relation = {
@@ -1428,7 +1459,7 @@ integrateToTimestampHistory(const xrt_vec3_f64 &world_gravity,
 		// World-frame angular velocity is the same for every frame on the device, so the IMU's will do.
 		map_vec3(relation.angular_velocity) =
 		    (Q_world_imu * map_vec3_f64(calibrated_sample.gyro_rad_secs)).cast<float>();
-		if (stale) {
+		if (!trusted) {
 			relation.relation_flags = static_cast<xrt_space_relation_flags>(
 			    relation.relation_flags &
 			    ~(XRT_SPACE_RELATION_POSITION_TRACKED_BIT | XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT));
@@ -3515,6 +3546,7 @@ SensorFusion::reckonToLatestImu(DeviceSolveState &inout_solve)
 	                            std::span<const xrt_imu_sample>(samples_buf.data(), num_samples), //
 	                            device.imu_relation_history,                                      //
 	                            device.latest_solve ? device.latest_solve->time_ns : inout_solve.time_ns,
+	                            device.latest_solve.has_value(),                                  //
 	                            this); //
 
 	SF_TRACE(this, "Filled relation history for device %d from %" PRIi64 " to %" PRIi64, device.id, start_ns,
