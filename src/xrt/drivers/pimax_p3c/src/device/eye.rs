@@ -1,8 +1,8 @@
 //! Eye tracking: Tobii EyeChip (USB 2104:0220 VR4 / 2104:0561 XR5) speaking Tobii TTP over bulk endpoints.
 //!
-//! The headset powers the chip and starts its cameras/illuminators through the vendor HID commands in
-//! `session::extras` (CmdEyeTrackEnable + the Vision "opt 05" bring-up).  This module only reads the chip:
-//! vendor control transfers, TTP hello, subscribe to stream 1289 (0x509, combined gaze, ~120 Hz).
+//! The headset powers the chip and starts its cameras/illuminators through `CmdEyeTrackEnable` in
+//! `session::extras`.  This module only reads the chip: vendor control transfers, TTP hello, subscribe
+//! to stream 1289 (0x509, combined gaze, ~120 Hz).
 //! Wire format derived from observation; see docs/ROADMAP.md in the pimax-linux project.
 
 use rusb::{Context, DeviceHandle, UsbContext};
