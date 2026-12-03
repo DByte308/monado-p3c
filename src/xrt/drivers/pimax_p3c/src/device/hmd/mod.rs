@@ -85,7 +85,7 @@ pub struct PimaxHmd {
     cameras: Option<Cameras>,
     usb_threads: UsbThreads,
     eye: Option<Arc<crate::device::eye::EyeTracker>>,
-    anchor: Option<Anchor>,
+    anchor: Option<Arc<Anchor>>,
 }
 
 pub fn create(
@@ -97,6 +97,7 @@ pub fn create(
     calibration: Option<&SlamCalibration>,
     lighthouse_plate: bool,
 ) -> (*mut xrt_device, Vec<*mut xrt_device>) {
+    let anchor = Anchor::new().map(Arc::new);
     let mut me = Box::new(PimaxHmd {
         base: unsafe { std::mem::zeroed() },
         hmd_parts: Box::new(unsafe { std::mem::zeroed() }),
@@ -108,7 +109,7 @@ pub fn create(
         cameras: None,
         usb_threads,
         eye: None,
-        anchor: Anchor::new(),
+        anchor: anchor.clone(),
     });
     me.describe(identity);
     unsafe { views::setup_views(&mut me) };
@@ -125,7 +126,7 @@ pub fn create(
     }
     let controllers = match calibration {
         Some(doc) if option_bool("PIMAX_CONSTELLATION", !lighthouse_plate) => {
-            startup::start_controllers(me.base.tracking_origin, &tracking, doc, &identity.serial)
+            startup::start_controllers(me.base.tracking_origin, &tracking, doc, &identity.serial, anchor.clone())
         }
         _ => vec![],
     };

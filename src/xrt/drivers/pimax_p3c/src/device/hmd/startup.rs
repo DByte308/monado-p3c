@@ -1,6 +1,7 @@
 use crate::device::camera::Cameras;
 use crate::device::constellation::led_model::LedModel;
 use crate::device::constellation::{BLOB_DUMP_ENV, Constellation, Hand};
+use crate::device::anchor::Anchor;
 use crate::device::controller::PimaxController;
 use crate::device::slam::Slam;
 use crate::device::slam::calibration;
@@ -36,6 +37,7 @@ pub fn start_controllers(
     tracking: &Arc<Tracking>,
     doc: &SlamCalibration,
     serial: &str,
+    anchor: Option<Arc<Anchor>>,
 ) -> Vec<*mut xrt_device> {
     let Some(constellation) = start_constellation(tracking, doc) else {
         return Vec::new();
@@ -43,7 +45,7 @@ pub fn start_controllers(
     let controllers = Hand::BOTH
         .into_iter()
         .filter(|&hand| constellation.has_controller(hand))
-        .map(|hand| PimaxController::create(tracking_origin, hand, tracking.clone(), serial))
+        .map(|hand| PimaxController::create(tracking_origin, hand, tracking.clone(), serial, anchor.clone()))
         .collect();
     let _ = tracking.constellation.set(constellation);
     controllers

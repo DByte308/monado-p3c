@@ -1,5 +1,6 @@
 mod inputs;
 
+use crate::device::anchor::Anchor;
 use crate::device::constellation::Hand;
 use crate::device::tracking::{ControllerHapticFrame, Tracking};
 use crate::util::set_str;
@@ -14,16 +15,24 @@ pub struct PimaxController {
     outputs: Box<[xrt_output; 1]>,
     hand: Hand,
     tracking: Arc<Tracking>,
+    anchor: Option<Arc<Anchor>>,
 }
 
 impl PimaxController {
-    pub fn create(tracking_origin: *mut xrt_tracking_origin, hand: Hand, tracking: Arc<Tracking>, serial: &str) -> *mut xrt_device {
+    pub fn create(
+        tracking_origin: *mut xrt_tracking_origin,
+        hand: Hand,
+        tracking: Arc<Tracking>,
+        serial: &str,
+        anchor: Option<Arc<Anchor>>,
+    ) -> *mut xrt_device {
         let mut me = Box::new(PimaxController {
             base: unsafe { std::mem::zeroed() },
             inputs: Box::new(unsafe { std::mem::zeroed() }),
             outputs: Box::new(unsafe { std::mem::zeroed() }),
             hand,
             tracking,
+            anchor,
         });
 
         for (input, name) in me.inputs.iter_mut().zip(inputs::names(hand)) {
@@ -206,6 +215,9 @@ unsafe extern "C" fn get_tracked_pose(
         let r = mul(q, if grip { offsets.grip } else { offsets.aim });
         let o = &mut relation.pose.orientation;
         (o.x, o.y, o.z, o.w) = (r[0], r[1], r[2], r[3]);
+        if let Some(anchor) = &me.anchor {
+            anchor.apply(&mut relation);
+        }
     }
     unsafe { *out = relation };
     xrt_result::XRT_SUCCESS
