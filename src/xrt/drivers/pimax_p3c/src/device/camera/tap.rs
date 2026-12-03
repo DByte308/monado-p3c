@@ -59,6 +59,12 @@ impl FrameTap {
             .ok()?;
         let slot = 16 + CAM_W * CAM_H * N_CAMS;
         file.set_len((HDR + SLOTS * slot) as u64).ok()?;
+        // Clear the previous session's frames so a reader cannot pair them with new head poses.
+        file.seek(SeekFrom::Start(HDR as u64)).ok()?;
+        let zeros = vec![0u8; slot];
+        for _ in 0..SLOTS {
+            file.write_all(&zeros).ok()?;
+        }
         let mut hdr = [0u8; HDR];
         hdr[0..4].copy_from_slice(&MAGIC.to_le_bytes());
         hdr[4..8].copy_from_slice(&VERSION.to_le_bytes());

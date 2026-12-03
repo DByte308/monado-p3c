@@ -115,6 +115,13 @@ impl HeadRing {
             .open(path)
             .ok()?;
         file.set_len((HDR + SLOTS * SLOT) as u64).ok()?;
+        // Clear the previous session's samples: a new SLAM world makes them wrong, and a
+        // reader must not pair them with the new session's frames.
+        file.seek(SeekFrom::Start(HDR as u64)).ok()?;
+        let zeros = [0u8; SLOT];
+        for _ in 0..SLOTS {
+            file.write_all(&zeros).ok()?;
+        }
         let mut hdr = [0u8; HDR];
         hdr[0..4].copy_from_slice(&MAGIC.to_le_bytes());
         hdr[4..8].copy_from_slice(&VERSION.to_le_bytes());
