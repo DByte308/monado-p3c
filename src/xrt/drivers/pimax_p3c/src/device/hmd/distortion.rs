@@ -18,6 +18,30 @@ pub struct PimaxDeviceConfig {
 
 impl PimaxDeviceConfig {
     pub fn load(model: PimaxP3CHmdDisplay) -> Result<Self, String> {
+        if let Some(override_name) = std::env::var("PIMAX_DISPLAY_CONFIG")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            let loaded = if override_name.contains('/') {
+                std::fs::read_to_string(&override_name)
+                    .map_err(|e| e.to_string())
+                    .and_then(|json| serde_json::from_str::<Self>(&json).map_err(|e| e.to_string()))
+            } else {
+                config::read(format!("displays/{override_name}"))
+                    .map_err(|e| e.to_string())
+                    .and_then(|json| serde_json::from_str::<Self>(&json).map_err(|e| e.to_string()))
+            };
+            match loaded {
+                Ok(cfg) => {
+                    info!("display config override: {override_name}");
+                    return Ok(cfg);
+                }
+                Err(e) => {
+                    warn!("PIMAX_DISPLAY_CONFIG={override_name} failed ({e}); falling back to default");
+                }
+            }
+        }
         let file = model.config_file();
         let json = config::read(format!("displays/{file}")).map_err(|e| e.to_string())?;
         serde_json::from_str(&json).map_err(|e| format!("{file}: {e}"))
@@ -159,10 +183,81 @@ fn lens_center_separation(config: &PimaxDeviceConfig, h_size: f32) -> f32 {
     }
 }
 
+fn parse_clamped_env(name: &str, default: f32, min: f32, max: f32) -> f32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(min, max))
+        .unwrap_or(default)
+}
+
+fn distortion_zoom() -> f32 {
+    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let z = parse_clamped_env("PIMAX_DISTORTION_ZOOM", 1.0, 0.85, 1.15);
+        if (z - 1.0).abs() > 1e-4 {
+            info!("distortion zoom {z:.3}");
+        }
+        z
+    })
+}
+
+fn ca_scale() -> f32 {
+    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let s = parse_clamped_env("PIMAX_CA_SCALE", 1.0, 0.0, 2.0);
+        if (s - 1.0).abs() > 1e-4 {
+            info!("chromatic aberration scale {s:.2}");
+        }
+        s
+    })
+}
+
+fn parse_subpixel_offsets(s: &str) -> Option<[f32; 6]> {
+    let vals: Vec<f32> = s.split(',').filter_map(|p| p.trim().parse::<f32>().ok()).collect();
+    let arr: [f32; 6] = vals.try_into().ok()?;
+    if !arr.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some(arr.map(|v| v.clamp(-4.0, 4.0)))
+}
+
+fn subpixel_offsets() -> Option<[f32; 6]> {
+    static V: std::sync::OnceLock<Option<[f32; 6]>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let raw = std::env::var("PIMAX_SUBPIXEL_OFFSETS").ok()?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        match parse_subpixel_offsets(trimmed) {
+            Some(off) => {
+                info!("subpixel offsets (px): {off:?}");
+                Some(off)
+            }
+            None => {
+                warn!("ignoring invalid PIMAX_SUBPIXEL_OFFSETS={trimmed} (expected 6 comma-separated floats)");
+                None
+            }
+        }
+    })
+}
+
+fn apply_subpixel_offsets(d: &mut xrt_uv_triplet, offsets_px: [f32; 6], eye_w: f32, eye_h: f32) {
+    d.r.x += offsets_px[0] / eye_w;
+    d.r.y += offsets_px[1] / eye_h;
+    d.g.x += offsets_px[2] / eye_w;
+    d.g.y += offsets_px[3] / eye_h;
+    d.b.x += offsets_px[4] / eye_w;
+    d.b.y += offsets_px[5] / eye_h;
+}
+
 fn rift_eye_profile(config: &PimaxDeviceConfig) -> u_rift_eye_profile {
     let lens = &config.lens[0];
     let distortion = &lens.distortion_param;
-    let chromatic_abberation: [f32; 4] = {
+    let ca_mul = ca_scale();
+    let mut chromatic_abberation: [f32; 4] = {
         let ca = &distortion.chromatic_aberration;
         match ca.len() {
             4 => ca[..].try_into().unwrap(),
@@ -174,13 +269,16 @@ fn rift_eye_profile(config: &PimaxDeviceConfig) -> u_rift_eye_profile {
             },
         }
     };
+    for c in &mut chromatic_abberation {
+        *c *= ca_mul;
+    }
     u_rift_eye_profile {
         eye_relief_m: 0.,
         k: distortion.k.as_ptr(),
         k_count: distortion.k.len() as i32,
         chromatic_abberation,
         max_r: distortion.max_radius,
-        meters_per_tan_angle: lens.meters_per_tan_angle_at_center,
+        meters_per_tan_angle: lens.meters_per_tan_angle_at_center * distortion_zoom(),
     }
 }
 
@@ -262,7 +360,12 @@ pub unsafe extern "C" fn pimax_compute_distortion(
         270 => (1. - v, u),
         _ => return xrt_result::XRT_ERROR_INPUT_UNSUPPORTED,
     };
-    let distortion = rift_distortion(config, &fov, view, u, v);
+    let mut distortion = rift_distortion(config, &fov, view, u, v);
+    if let Some(offsets) = subpixel_offsets() {
+        let eye_w = (config.displays[0].native_width / 2).max(1) as f32;
+        let eye_h = config.displays[0].native_height.max(1) as f32;
+        apply_subpixel_offsets(&mut distortion, offsets, eye_w, eye_h);
+    }
     unsafe { *out = distortion };
     xrt_result::XRT_SUCCESS
 }
@@ -322,5 +425,25 @@ mod tests {
         assert!((lcx(&cfg(0.04476, 0.02419, 0.0521836, 0.07577, 90)) - (-0.0250)).abs() < 1e-3);
         // Crystal Super Micro-OLED: rotated non-square panel -> post-rot h_size=0.04838 -> ~3.3% nasal (-0.033)
         assert!((lcx(&cfg(0.04476, 0.02419, 0.0521836, 0.0755736, 90)) - (-0.0331)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn subpixel_offset_parsing_and_uv_shift() {
+        assert!(parse_subpixel_offsets("1.0, 2.0, 3.0").is_none());
+        assert!(parse_subpixel_offsets("0,0,NaN,0,0,0").is_none());
+        let parsed = parse_subpixel_offsets("1.0, -2.0, 0.0, 0.5, -10.0, 8.0").unwrap();
+        assert_eq!(parsed, [1.0, -2.0, 0.0, 0.5, -4.0, 4.0]);
+
+        let mut d = xrt_uv_triplet {
+            r: xrt_vec2 { x: 0.5, y: 0.5 },
+            g: xrt_vec2 { x: 0.5, y: 0.5 },
+            b: xrt_vec2 { x: 0.5, y: 0.5 },
+        };
+        apply_subpixel_offsets(&mut d, [2.0, -4.0, 0.0, 1.0, -2.0, 4.0], 2000.0, 4000.0);
+        assert!((d.r.x - 0.501).abs() < 1e-6);
+        assert!((d.r.y - 0.499).abs() < 1e-6);
+        assert!((d.g.y - 0.50025).abs() < 1e-6);
+        assert!((d.b.x - 0.499).abs() < 1e-6);
+        assert!((d.b.y - 0.501).abs() < 1e-6);
     }
 }
