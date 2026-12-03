@@ -1,9 +1,13 @@
-use monado_sys::{u_device_get_view_poses, u_distortion_mesh_fill_in_compute, xrt_blend_mode, xrt_device, xrt_distortion_model, xrt_fov, xrt_matrix_2x2, xrt_matrix_2x2__bindgen_ty_1, xrt_pose, xrt_quat, xrt_result, xrt_result_t, xrt_space_relation, xrt_vec3, xrt_view_type};
+use monado_sys::{u_device_get_view_poses, u_distortion_mesh_fill_in_compute, xrt_blend_mode, xrt_device, xrt_distortion_model, xrt_fov, xrt_matrix_2x2, xrt_matrix_2x2__bindgen_ty_1, xrt_pose, xrt_quat, xrt_result, xrt_result_t, xrt_space_relation, xrt_vec2, xrt_vec3, xrt_view_type, xrt_visibility_mask, xrt_visibility_mask_type};
 use super::PimaxHmd;
 use crate::device::hmd::distortion::{
-    PimaxDeviceConfigDisplay, pimax_compute_distortion, view_fov,
+    PimaxDeviceConfigDisplay, PimaxDeviceConfigHiddenArea, pimax_compute_distortion, view_fov,
 };
 use crate::device::session::refresh_hz;
+
+unsafe extern "C" {
+    fn calloc(nmemb: usize, size: usize) -> *mut std::ffi::c_void;
+}
 
 /// `PIMAX_IPD_OFFSET_MM` (-5..5): added to the rendered eye distance only (world scale), as a
 /// software IPD offset. The lenses are moved with `PIMAX_IPD_MM` instead. Live option (see `crate::live`).
@@ -167,5 +171,273 @@ pub unsafe extern "C" fn pimax_get_view_poses(
         }
     }
     xrt_result::XRT_SUCCESS
+}
+
+fn uv_to_tan(u: f32, v: f32, fov: &xrt_fov) -> xrt_vec2 {
+    let tan_l = fov.angle_left.tan();
+    let tan_r = fov.angle_right.tan();
+    let tan_d = fov.angle_down.tan();
+    let tan_u = fov.angle_up.tan();
+    xrt_vec2 {
+        x: tan_l + u * (tan_r - tan_l),
+        y: tan_d + v * (tan_u - tan_d),
+    }
+}
+
+fn build_visibility_mask_data(
+    hidden: Option<&PimaxDeviceConfigHiddenArea>,
+    custom_fov: bool,
+    mask_type: xrt_visibility_mask_type,
+    view_index: u32,
+    fov: &xrt_fov,
+) -> (Vec<u32>, Vec<xrt_vec2>) {
+    if view_index >= 2 {
+        return (Vec::new(), Vec::new());
+    }
+    let Some(h) = hidden.filter(|h| h.enable) else {
+        return (Vec::new(), Vec::new());
+    };
+    let raw = if custom_fov && !h.triangles_custom_fov.is_empty() {
+        &h.triangles_custom_fov
+    } else {
+        &h.triangles
+    };
+    if raw.len() < 6 || raw.len() % 6 != 0 {
+        return (Vec::new(), Vec::new());
+    }
+
+    let mirror_x = view_index == 1;
+    let mut tris_uv: Vec<[f32; 2]> = Vec::with_capacity(raw.len() / 2);
+    for tri in raw.chunks_exact(6) {
+        let map_u = |u: f32| if mirror_x { 1.0 - u } else { u };
+        let a = [map_u(tri[0]), tri[1]];
+        let mut b = [map_u(tri[2]), tri[3]];
+        let mut c = [map_u(tri[4]), tri[5]];
+        // Enforce CCW winding in +y-up view coordinates matching u_visibility_mask.c.
+        let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if cross < 0.0 {
+            std::mem::swap(&mut b, &mut c);
+        }
+        tris_uv.push(a);
+        tris_uv.push(b);
+        tris_uv.push(c);
+    }
+
+    match mask_type {
+        xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH => {
+            let verts: Vec<xrt_vec2> = tris_uv.iter().map(|&[u, v]| uv_to_tan(u, v, fov)).collect();
+            let indices: Vec<u32> = (0..verts.len() as u32).collect();
+            (indices, verts)
+        }
+        xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_LINE_LOOP
+        | xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_VISIBLE_TRIANGLE_MESH => {
+            const EPS: f32 = 1e-4;
+            let is_corner = |u: f32, v: f32| {
+                (u <= EPS || u >= 1.0 - EPS) && (v <= EPS || v >= 1.0 - EPS)
+            };
+            let mut ring: Vec<[f32; 2]> = Vec::new();
+            for &[u, v] in &tris_uv {
+                if is_corner(u, v) {
+                    continue;
+                }
+                if !ring.iter().any(|&[ru, rv]| (ru - u).abs() <= EPS && (rv - v).abs() <= EPS) {
+                    ring.push([u, v]);
+                }
+            }
+            if ring.len() < 3 {
+                ring = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+            } else {
+                ring.sort_by(|a, b| {
+                    let aa = (a[1] - 0.5).atan2(a[0] - 0.5);
+                    let ba = (b[1] - 0.5).atan2(b[0] - 0.5);
+                    aa.total_cmp(&ba)
+                });
+            }
+            if mask_type == xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_LINE_LOOP {
+                let verts: Vec<xrt_vec2> = ring.iter().map(|&[u, v]| uv_to_tan(u, v, fov)).collect();
+                let indices: Vec<u32> = (0..verts.len() as u32).collect();
+                (indices, verts)
+            } else {
+                let n = ring.len() as u32;
+                let mut verts: Vec<xrt_vec2> = ring.iter().map(|&[u, v]| uv_to_tan(u, v, fov)).collect();
+                verts.push(uv_to_tan(0.5, 0.5, fov));
+                let mut indices = Vec::with_capacity(ring.len() * 3);
+                for i in 0..n {
+                    indices.push(n);
+                    indices.push(i);
+                    indices.push((i + 1) % n);
+                }
+                (indices, verts)
+            }
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+pub unsafe extern "C" fn pimax_get_visibility_mask(
+    xdev: *mut xrt_device,
+    mask_type: xrt_visibility_mask_type,
+    view_index: u32,
+    out_mask: *mut *mut xrt_visibility_mask,
+) -> xrt_result_t {
+    let me = unsafe { &*(xdev as *mut PimaxHmd) };
+    let enabled = crate::util::option_bool("PIMAX_HIDDEN_AREA", true);
+    let (indices, vertices) = if enabled && view_index < 2 {
+        let scale = fov_scale();
+        let mut fov = me.hmd_parts.distortion.fov[view_index as usize];
+        scale_fov(&mut fov, scale);
+        build_visibility_mask_data(
+            me.config.render.hidden_area.as_ref(),
+            scale < 0.999,
+            mask_type,
+            view_index,
+            &fov,
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
+    let hdr_bytes = std::mem::size_of::<xrt_visibility_mask>();
+    let idx_bytes = indices.len() * std::mem::size_of::<u32>();
+    let vert_bytes = vertices.len() * std::mem::size_of::<xrt_vec2>();
+    let ptr = unsafe { calloc(1, hdr_bytes + idx_bytes + vert_bytes) } as *mut xrt_visibility_mask;
+    if ptr.is_null() {
+        return xrt_result::XRT_ERROR_ALLOCATION;
+    }
+    unsafe {
+        (*ptr).type_ = mask_type;
+        (*ptr).index_count = indices.len() as u32;
+        (*ptr).vertex_count = vertices.len() as u32;
+        let idx_dst = (ptr as *mut u8).add(hdr_bytes) as *mut u32;
+        if !indices.is_empty() {
+            std::ptr::copy_nonoverlapping(indices.as_ptr(), idx_dst, indices.len());
+        }
+        if !vertices.is_empty() {
+            let vert_dst = idx_dst.add(indices.len()) as *mut xrt_vec2;
+            std::ptr::copy_nonoverlapping(vertices.as_ptr(), vert_dst, vertices.len());
+        }
+        *out_mask = ptr;
+    }
+    xrt_result::XRT_SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symmetric_fov() -> xrt_fov {
+        let a = std::f32::consts::FRAC_PI_4;
+        xrt_fov { angle_left: -a, angle_right: a, angle_up: a, angle_down: -a }
+    }
+
+    fn p3c10_hidden() -> PimaxDeviceConfigHiddenArea {
+        PimaxDeviceConfigHiddenArea {
+            enable: true,
+            triangles: vec![
+                0.3, 0.0, 0.0, 0.0, 0.0, 0.3,
+                0.0, 0.65, 0.0, 1.0, 0.35, 1.0,
+                0.65, 1.0, 1.0, 1.0, 1.0, 0.65,
+                1.0, 0.3, 1.0, 0.0, 0.7, 0.0,
+            ],
+            triangles_custom_fov: vec![
+                0.4, 0.0, 0.0, 0.0, 0.0, 0.4,
+                0.0, 0.6, 0.0, 1.0, 0.4, 1.0,
+                0.8, 1.0, 1.0, 1.0, 1.0, 0.8,
+                1.0, 0.2, 1.0, 0.0, 0.8, 0.0,
+            ],
+        }
+    }
+
+    #[test]
+    fn hidden_mesh_winding_and_right_eye_mirror() {
+        let h = p3c10_hidden();
+        let fov = symmetric_fov();
+
+        let (idx_l, verts_l) = build_visibility_mask_data(
+            Some(&h),
+            true,
+            xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH,
+            0,
+            &fov,
+        );
+        assert_eq!(idx_l.len(), 12);
+        assert_eq!(verts_l.len(), 12);
+        for tri in verts_l.chunks_exact(3) {
+            let cross = (tri[1].x - tri[0].x) * (tri[2].y - tri[0].y)
+                - (tri[1].y - tri[0].y) * (tri[2].x - tri[0].x);
+            assert!(cross > 0.0, "expected CCW hidden triangle");
+        }
+
+        let (idx_r, verts_r) = build_visibility_mask_data(
+            Some(&h),
+            true,
+            xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH,
+            1,
+            &fov,
+        );
+        assert_eq!(idx_r.len(), 12);
+        assert_eq!(verts_r.len(), 12);
+        // Right eye mirrors asymmetric custom-FOV 0.4 bottom-left cutout onto bottom-right (+1.0).
+        let bottom_right_x_max = verts_r.iter().filter(|v| v.y < 0.0).map(|v| v.x).fold(f32::NEG_INFINITY, f32::max);
+        assert!((bottom_right_x_max - 1.0).abs() < 1e-5);
+        for tri in verts_r.chunks_exact(3) {
+            let cross = (tri[1].x - tri[0].x) * (tri[2].y - tri[0].y)
+                - (tri[1].y - tri[0].y) * (tri[2].x - tri[0].x);
+            assert!(cross > 0.0, "expected CCW mirrored right-eye hidden triangle");
+        }
+    }
+
+    #[test]
+    fn line_loop_and_visible_mesh_and_disabled() {
+        let h = p3c10_hidden();
+        let fov = symmetric_fov();
+
+        let (l_idx, l_verts) = build_visibility_mask_data(
+            Some(&h),
+            false,
+            xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_LINE_LOOP,
+            0,
+            &fov,
+        );
+        assert_eq!(l_idx.len(), 8);
+        assert_eq!(l_verts.len(), 8);
+
+        let (v_idx, v_verts) = build_visibility_mask_data(
+            Some(&h),
+            false,
+            xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_VISIBLE_TRIANGLE_MESH,
+            0,
+            &fov,
+        );
+        assert_eq!(v_verts.len(), 9);
+        assert_eq!(v_idx.len(), 24);
+        for tri in v_idx.chunks_exact(3) {
+            let a = v_verts[tri[0] as usize];
+            let b = v_verts[tri[1] as usize];
+            let c = v_verts[tri[2] as usize];
+            let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            assert!(cross > 0.0, "expected CCW visible triangle");
+        }
+
+        let mut off = h.clone();
+        off.enable = false;
+        let (e_idx, e_verts) = build_visibility_mask_data(
+            Some(&off),
+            false,
+            xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH,
+            0,
+            &fov,
+        );
+        assert!(e_idx.is_empty() && e_verts.is_empty());
+
+        let (q_idx, q_verts) = build_visibility_mask_data(
+            Some(&h),
+            false,
+            xrt_visibility_mask_type::XRT_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH,
+            2,
+            &fov,
+        );
+        assert!(q_idx.is_empty() && q_verts.is_empty());
+    }
 }
 

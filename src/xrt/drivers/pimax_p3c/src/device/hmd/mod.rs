@@ -183,6 +183,7 @@ impl PimaxHmd {
             self.base.update_inputs = Some(pimax_update_inputs);
         };
         self.base.get_view_poses = Some(views::pimax_get_view_poses);
+        self.base.get_visibility_mask = Some(views::pimax_get_visibility_mask);
         // Quad views (context + gaze-following inset) are produced by views.rs.
         self.base.supported.get_views_quad = option_bool("PIMAX_FOVEATION", true);
     }

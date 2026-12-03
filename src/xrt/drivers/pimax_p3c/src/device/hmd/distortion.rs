@@ -37,9 +37,21 @@ impl PimaxDeviceConfig {
     }
 }
 
+#[derive(Deserialize, Default, Clone)]
+pub struct PimaxDeviceConfigHiddenArea {
+    #[serde(default)]
+    pub enable: bool,
+    #[serde(default)]
+    pub triangles: Vec<f32>,
+    #[serde(default, rename = "triangles-custom-fov")]
+    pub triangles_custom_fov: Vec<f32>,
+}
+
 #[derive(Deserialize)]
 pub struct PimaxDeviceConfigRender {
     pub eyes: [PimaxDeviceConfigRenderEye; 2],
+    #[serde(default)]
+    pub hidden_area: Option<PimaxDeviceConfigHiddenArea>,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +286,7 @@ mod tests {
                     PimaxDeviceConfigRenderEye { rotate, fov_fix_degree: 0.0 },
                     PimaxDeviceConfigRenderEye { rotate, fov_fix_degree: 0.0 },
                 ],
+                hidden_area: None,
             },
             lens: [PimaxDeviceConfigLens {
                 separation,
